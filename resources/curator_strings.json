@@ -1,0 +1,47 @@
+{
+  "MadMikeTestMerchantName": {
+    "enUS": "The Curator",
+    "zhTW": "典藏者",
+    "deDE": "Der Kurator",
+    "esES": "El Conservador",
+    "frFR": "Le Conservateur",
+    "itIT": "Il Curatore",
+    "koKR": "수집가",
+    "plPL": "Kustosz",
+    "esMX": "El Conservador",
+    "jaJP": "蒐集家",
+    "ptBR": "O Curador",
+    "ruRU": "Хранитель",
+    "zhCN": "典藏者"
+  },
+  "MadMikeVendorScrap": {
+    "enUS": "Salvage",
+    "zhTW": "分解",
+    "deDE": "Zerlegen",
+    "esES": "Desguazar",
+    "frFR": "Recycler",
+    "itIT": "Ricicla",
+    "koKR": "분해",
+    "plPL": "Rozłóż",
+    "esMX": "Desguazar",
+    "jaJP": "分解",
+    "ptBR": "Desmontar",
+    "ruRU": "Разобрать",
+    "zhCN": "分解"
+  },
+  "MadMikeVendorScrapAll": {
+    "enUS": "Salvage All",
+    "zhTW": "全部分解",
+    "deDE": "Alles zerlegen",
+    "esES": "Desguazar todo",
+    "frFR": "Tout recycler",
+    "itIT": "Ricicla tutto",
+    "koKR": "모두 분해",
+    "plPL": "Rozłóż wszystko",
+    "esMX": "Desguazar todo",
+    "jaJP": "すべて分解",
+    "ptBR": "Desmontar tudo",
+    "ruRU": "Разобрать всё",
+    "zhCN": "全部分解"
+  }
+}

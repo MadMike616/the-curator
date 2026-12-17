@@ -1,0 +1,73 @@
+# TESTING EXAMPLE ONLY. Place these rules before broader Scrap rules.
+# Akara sells these scrolls, stamina and antidote potions in every difficulty.
+# Antidote alone: two El runes, one chipped amethyst and one chipped emerald.
+# A whole stack is one input; use individual items for this first test.
+[scrap]
+enabled = true
+
+[[scrap.rules]]
+id = "act1-test-town-portal"
+codes = ["tsc"]
+failure_chance_percent = 0.0
+output_mode = "independent"
+[[scrap.rules.outputs]]
+code = "r01"
+quality = 2
+quantity_min = 1
+quantity_max = 1
+chance_percent = 100.0
+item_level = 1
+
+[[scrap.rules]]
+id = "act1-test-identify"
+codes = ["isc"]
+failure_chance_percent = 0.0
+output_mode = "independent"
+[[scrap.rules.outputs]]
+code = "gcv"
+quality = 2
+quantity_min = 1
+quantity_max = 1
+chance_percent = 100.0
+item_level = 1
+
+[[scrap.rules]]
+id = "act1-test-stamina-failure"
+codes = ["vps"]
+failure_chance_percent = 100.0
+output_mode = "independent"
+[[scrap.rules.outputs]]
+code = "r01"
+quality = 2
+quantity_min = 1
+quantity_max = 1
+chance_percent = 100.0
+item_level = 1
+
+# Guaranteed multiple kinds and copies from one cheap Act I input.
+[[scrap.rules]]
+id = "act1-test-antidote-multiple"
+codes = ["yps"]
+failure_chance_percent = 0.0
+output_mode = "independent"
+[[scrap.rules.outputs]]
+code = "r01"
+quality = 2
+quantity_min = 2
+quantity_max = 2
+chance_percent = 100.0
+item_level = 1
+[[scrap.rules.outputs]]
+code = "gcv"
+quality = 2
+quantity_min = 1
+quantity_max = 1
+chance_percent = 100.0
+item_level = 1
+[[scrap.rules.outputs]]
+code = "gcg"
+quality = 2
+quantity_min = 1
+quantity_max = 1
+chance_percent = 100.0
+item_level = 1

@@ -1,0 +1,91 @@
+# Ordered examples for the new independent Scrap system.
+# Each staged item uses its FIRST matching rule. Quest items are never consumed.
+# A failed roll ALWAYS destroys the entire input, including inserted sockets.
+# Output copies are separate items placed in the player's main inventory.
+# If rewards cannot be placed, that one input is retained without committing.
+[scrap]
+enabled = true
+
+[[scrap.rules]]
+id = "starter-runes"
+codes = ["r01", "r02", "r03"]
+failure_chance_percent = 10.0
+output_mode = "weighted"
+rolls = 1
+
+[[scrap.rules.outputs]]
+code = "gcv"
+quality = 2
+quantity_min = 1
+quantity_max = 2
+weight = 60
+item_level = 1
+
+[[scrap.rules.outputs]]
+code = "gcr"
+quality = 2
+quantity_min = 1
+quantity_max = 1
+weight = 30
+item_level = 1
+
+[[scrap.rules.outputs]]
+code = "gcg"
+quality = 2
+quantity_min = 1
+quantity_max = 1
+weight = 10
+item_level = 1
+
+[[scrap.rules]]
+id = "equipment"
+types = ["weap", "armo"]
+failure_chance_percent = 20.0
+output_mode = "independent"
+
+[[scrap.rules.outputs]]
+code = "r01"
+quality = 2
+quantity_min = 1
+quantity_max = 2
+chance_percent = 100.0
+item_level = 1
+
+[[scrap.rules.outputs]]
+code = "r05"
+quality = 2
+quantity_min = 1
+quantity_max = 1
+chance_percent = 15.0
+item_level = 1
+
+[[scrap.rules]]
+id = "gems"
+types = ["gem"]
+failure_chance_percent = 0.0
+output_mode = "weighted"
+rolls = 1
+
+[[scrap.rules.outputs]]
+code = "r01"
+quality = 2
+quantity_min = 1
+quantity_max = 1
+weight = 80
+item_level = 1
+
+[[scrap.rules.outputs]]
+code = "r02"
+quality = 2
+quantity_min = 1
+quantity_max = 1
+weight = 19
+item_level = 1
+
+[[scrap.rules.outputs]]
+code = "r03"
+quality = 2
+quantity_min = 1
+quantity_max = 1
+weight = 1
+item_level = 1

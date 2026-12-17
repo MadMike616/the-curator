@@ -1,0 +1,5 @@
+* -text
+*.curator binary
+*.sqlite binary
+*.png binary
+*.sprite binary

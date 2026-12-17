@@ -1,0 +1,108 @@
+#pragma once
+// Generation constraints come from the active mod, not vanilla item lists.
+// Native generation owns stat rolls, automods and Superior variants. MIT, MadMike.
+namespace TownVendor::MarketGeneration {
+using Row=MarketDisplay::TableRow;
+inline std::string Text(const Row& r,const std::string& k){const auto i=r.find(k);return i==r.end()?std::string{}:i->second;}
+inline unsigned Num(const Row& r,const std::string& k,unsigned fallback=0){const auto s=Text(r,k);int n{};if(s.empty())return fallback;if(!Number(s,n)||n<0)throw std::runtime_error("Invalid item-generation column: "+k);return static_cast<unsigned>(n);}
+struct Affix {bool enabled{},rare{};unsigned level{},maximum{},group{},sockets{};std::string restricted;std::set<std::string> allowed,excluded;};
+struct Base {unsigned level{},magic{},threshold1{},threshold2{},sockets{};std::array<unsigned,3> caps{};bool ethereal{},equipment{},normalOnly{},magicOnly{},rare{},stackable{};std::unordered_set<std::string> types;};
+struct Named {std::uint32_t code{};std::string key;bool enabled{},ethereal{};unsigned sockets{};};
+struct Definitions {
+    std::map<std::uint32_t,Base> bases;std::vector<Affix> prefixes,suffixes;std::vector<Named> unique,set;
+    unsigned Capacity(const Base& b,unsigned level) const {return std::min(b.sockets,b.caps[level<=b.threshold1?0:level<=b.threshold2?1:2]);}
+    bool Commodity(const Market::Entry& e) const {const auto at=bases.find(e.code);if(at==bases.end())return false;const auto& b=at->second;
+        return e.quality==2&&(e.kind=="rune"||e.kind=="material")&&!e.ethereal&&!e.sockets&&e.record<0&&e.prefixes.empty()&&e.suffixes.empty()
+            &&!b.equipment&&(b.types.contains("gem")||b.types.contains("rune")||b.types.contains("key")||e.code==0x20316b70u||e.code==0x20326b70u||e.code==0x20336b70u);}
+    unsigned AffixLevel(const Base& b,unsigned level) const {const auto v=std::max(level,b.level),half=b.level/2;return std::clamp(b.magic?v+b.magic:v<99-half?v-half:2*v-99,1u,99u);}
+    const Named* Record(unsigned quality,int id) const {const auto& rows=quality==7?unique:set;return (quality==5||quality==7)&&id>=0&&static_cast<std::size_t>(id)<rows.size()?&rows[id]:nullptr;}
+    bool Affixes(const Base& b,unsigned quality,unsigned level,const std::vector<unsigned>& pre,const std::vector<unsigned>& suf,unsigned* sockets=nullptr) const {
+        if(quality!=4&&quality!=6)return pre.empty()&&suf.empty();
+        const unsigned limit=quality==4?1:3;if(pre.size()>limit||suf.size()>limit||pre.empty()&&suf.empty())return false;
+        const auto alvl=AffixLevel(b,level);std::set<unsigned> groups;
+        for(unsigned side=0;side<2;++side)for(auto id:side?suf:pre){const auto& rows=side?suffixes:prefixes;const auto offset=side?0u:static_cast<unsigned>(suffixes.size());
+            if(id<=offset||id-offset>rows.size())return false;const auto& a=rows[id-offset-1];
+            if(!a.enabled||(quality==6&&!a.rare)||alvl<a.level||(a.maximum&&alvl>a.maximum)||!groups.insert(a.group).second)return false;
+            if(std::none_of(a.allowed.begin(),a.allowed.end(),[&](const auto& t){return b.types.contains(t);})||std::any_of(a.excluded.begin(),a.excluded.end(),[&](const auto& t){return b.types.contains(t);}))return false;
+            if(!a.restricted.empty()&&b.types.contains("clas")&&!b.types.contains(a.restricted))return false;
+            if(a.sockets&&!Capacity(b,level))return false;if(sockets)*sockets=std::max(*sockets,a.sockets);
+        }return true;
+    }
+    bool Offer(const Market::Entry& e) const {
+        if(e.kind=="runeword")return e.prefixes.empty()&&e.suffixes.empty();
+        const auto at=bases.find(e.code);if(at==bases.end())return false;const auto& b=at->second;
+        const auto* n=Record(e.quality,e.record);
+        if((e.quality==5||e.quality==7)&&(!n||!n->enabled||n->code!=e.code||n->key!=e.key))return false;
+        if(e.record>=0&&!n)return false;
+        if((e.quality<=3&&b.magicOnly)||(e.quality>=4&&b.normalOnly)||(e.quality==6&&!b.rare))return false;
+        if(e.quality==3&&!b.equipment)return false;
+        if(e.ethereal&&!(n&&n->ethereal)&&(!b.ethereal||e.quality==5))return false;
+        if(e.sockets>Capacity(b,e.level))return false;
+        return Affixes(b,e.quality,e.level,e.prefixes,e.suffixes);
+    }
+    bool Actual(const D2RL::Items::ItemInfo& item,const D2RL::Items::ItemCreateSpec& spec,const Market::Entry& e,unsigned ruleLimit) const {
+        const auto at=bases.find(item.code);if(at==bases.end()||item.code!=spec.code||item.quality!=spec.quality||item.itemLevel!=spec.itemLevel||item.socketedItemCount)return false;const auto& b=at->second;
+        const auto q=static_cast<unsigned>(item.quality);const auto* n=Record(q,item.qualityRecordId);
+        if((q<=3&&b.magicOnly)||(q>=4&&b.normalOnly)||(q==6&&!b.rare))return false;
+        if((q==5||q==7)&&(!n||!n->enabled||n->code!=item.code||static_cast<unsigned>(item.qualityRecordId)!=spec.qualityRecordId))return false;
+        if((item.stateFlags&D2RL::Items::ItemStateEthereal)!=(spec.stateFlags&D2RL::Items::ItemStateEthereal))return false;
+        if((item.stateFlags&D2RL::Items::ItemStateEthereal)&&!(n&&n->ethereal)&&(!b.ethereal||q==5))return false;
+        unsigned inherent=n?n->sockets:0;std::vector<unsigned> pre,suf;
+        // Books/scrolls use a suffix slot for their spell, not a magic affix.
+        if(q==4||q==6){for(auto id:item.prefixIds)if(id)pre.push_back(id);for(auto id:item.suffixIds)if(id)suf.push_back(id);
+            if(!Affixes(b,q,item.itemLevel,pre,suf,&inherent))return false;
+            for(auto id:e.prefixes)if(std::find(pre.begin(),pre.end(),id)==pre.end())return false;
+            for(auto id:e.suffixes)if(std::find(suf.begin(),suf.end(),id)==suf.end())return false;
+        }
+        if(item.socketCount>Capacity(b,item.itemLevel)||item.socketCount>std::max(ruleLimit,inherent))return false;
+        if(spec.socketCount&&item.socketCount!=spec.socketCount)return false;
+        if(!spec.socketCount&&q<=3&&item.socketCount)return false;
+        // With no requested sockets, magical/named items may only receive their
+        // own socket property. Later player socketing is outside this guard.
+        if(!spec.socketCount&&q>=4&&item.socketCount>inherent)return false;
+        return true;
+    }
+};
+inline void Requalify(Market::State& state,const Market::Catalog& economy) {
+    if(state.offerPolicy>=6)return;
+    for(auto& listing:state.listings)if(!listing.player&&listing.status=="available"&&listing.item.code){
+        const auto* entry=Market::FindEntry(economy,listing.entry);
+        if(entry&&(entry->quality==4||entry->quality==6)&&entry->level<99){listing.status="expired";state.nextRefresh=0;}
+    }
+    state.offerPolicy=6;
+}
+inline Definitions Read(const std::filesystem::path& package,const Scrap::Definitions& items) {
+    Definitions result;const auto excel=package/"data/global/excel";std::map<std::string,Row> types;
+    for(const auto& r:MarketDisplay::ReadDisplayTable(excel/"itemtypes.txt"))if(!Text(r,"Code").empty())types.emplace(Text(r,"Code"),r);
+    for(const auto* file:{"weapons.txt","armor.txt","misc.txt"})for(const auto& r:MarketDisplay::ReadDisplayTable(excel/file)){
+        std::uint32_t code{};if(!PackItemCode(Text(r,"code"),code))continue;const auto item=items.find(code);if(item==items.end())continue;
+        const auto t=types.find(Text(r,"type"));if(t==types.end())throw std::runtime_error("Unknown generation item type.");Base b;b.level=std::clamp(Num(r,"level",1),1u,99u);b.magic=Num(r,"magic lvl");b.types=item->second.types;
+        b.sockets=Num(r,"gemsockets");b.threshold1=Num(t->second,"MaxSocketsLevelThreshold1");b.threshold2=Num(t->second,"MaxSocketsLevelThreshold2");
+        b.normalOnly=Text(t->second,"Normal")=="1";b.magicOnly=Text(t->second,"Magic")=="1";b.rare=Text(t->second,"Rare")=="1";
+        b.stackable=Text(r,"stackable")=="1";
+        for(unsigned i=0;i<3;++i)b.caps[i]=Num(t->second,"MaxSockets"+std::to_string(i+1));
+        b.equipment=std::string_view(file)!="misc.txt";b.ethereal=b.equipment&&!Num(r,"nodurability")&&Num(r,"durability")&&!b.types.contains("bow")&&!b.types.contains("xbow");
+        if(!result.bases.emplace(code,std::move(b)).second)throw std::runtime_error("Duplicate generation base.");
+    }
+    const std::map<std::string,std::string> classes{{"ama","amaz"},{"sor","sorc"},{"nec","necr"},{"pal","pala"},{"bar","barb"},{"dru","drui"},{"ass","assn"}};
+    for(const auto* file:{"magicprefix.txt","magicsuffix.txt"}){
+        auto& rows=std::string_view(file)=="magicprefix.txt"?result.prefixes:result.suffixes;
+        for(const auto& r:MarketDisplay::ReadDisplayTable(excel/file)){if(Text(r,"Name")=="Expansion")continue;Affix a;
+            a.enabled=Text(r,"spawnable")=="1"&&Num(r,"frequency")>0;a.rare=Text(r,"rare")=="1";a.level=Num(r,"level");a.maximum=Num(r,"maxlevel");a.group=Num(r,"group");
+            const auto cls=classes.find(Text(r,"classspecific"));if(cls!=classes.end())a.restricted=cls->second;
+            for(unsigned i=1;i<=7;++i)if(auto t=Text(r,"itype"+std::to_string(i));!t.empty())a.allowed.insert(t);
+            for(unsigned i=1;i<=5;++i)if(auto t=Text(r,"etype"+std::to_string(i));!t.empty())a.excluded.insert(t);
+            for(unsigned i=1;i<=3;++i)if(Text(r,"mod"+std::to_string(i)+"code")=="sock")a.sockets=std::max(a.sockets,Num(r,"mod"+std::to_string(i)+"max"));
+            rows.push_back(std::move(a));
+        }
+    }
+    for(const auto* file:{"uniqueitems.txt","setitems.txt"}){
+        const bool unique=std::string_view(file)=="uniqueitems.txt";auto& rows=unique?result.unique:result.set;
+        for(const auto& r:MarketDisplay::ReadDisplayTable(excel/file)){if(Text(r,"index")=="Expansion")continue;Named n;n.key=Text(r,"index");
+            n.enabled=PackItemCode(Text(r,unique?"code":"item"),n.code)&&Text(r,"spawnable")=="1"&&Text(r,"disabled")!="1";
+            for(unsigned i=1;i<=12;++i){const auto prop=Text(r,"prop"+std::to_string(i));if(prop=="ethereal")n.ethereal=Num(r,"min"+std::to_string(i))>0;if(prop=="sock")n.sockets=std::max(n.sockets,Num(r,"max"+std::to_string(i)));}
+            rows.push_back(std::move(n));
+        }
+    }return result;
+}
+}

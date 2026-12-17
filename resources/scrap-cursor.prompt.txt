@@ -1,0 +1,3 @@
+Built-in image_gen; style-transfer reference: installed native buysell.sprite repair hammer.
+
+Generate one isolated diagonal Scrap hammer cursor. Match the native repair cursor's weathered antique gold/brass, chunky beveled highlights, hammered texture and dark brown edge shading. Hammer head upper left, slender handle lower right. A small inset amethyst diamond and subtly notched salvager face distinguish Scrap. Simple silhouette readable at small sizes, realistic painted game UI finish. Square transparent canvas; no arrow pointer, text, glow, background, exterior shadow or extra objects. Preserve generated alpha; compile to native 128/64-pixel frames.

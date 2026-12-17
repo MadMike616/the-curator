@@ -1,0 +1,14 @@
+__pycache__/
+*.pyc
+*.pyo
+CMakeUserPresets.json
+.vs/
+.vscode/
+*.obj
+*.pdb
+*.dll
+*.exe
+*.lib
+*.exp
+*.log
+*.tmp

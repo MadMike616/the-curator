@@ -1,0 +1,7 @@
+# Nondefault example for the mod's d2rloader/config/d2rloader.toml.
+# Merge into the existing section; preserve all other loader settings.
+# Required for The Curator's complete Trade + Scrap functionality.
+# Extended .d2s/.d2i saves require D2RLoader. Back up saves first.
+# Switching back to retail does not convert an extended save.
+[d2rcore.save_format]
+mode = "extended"
