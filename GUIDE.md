@@ -12,6 +12,8 @@ The Curator is an independent NPC beside each town stash. Its `.curator` file se
 
 Use the complete Windows x64 runtime ZIP and a loader providing SDK 0.5.0 / ABI 5 services. The currently audited native build is D2R 3.4.95032 / D2RLoader 1.4.1. Required bytes, row sizes, revisions, pointers and service fields are checked; a different executable may fail those checks.
 
+**If you use Market and Grail On together, install [MadMike's Grail On fork, version 1.0.1 or newer](https://github.com/MadMike616/D2R-Tools/tree/main/plugins/grail-on).** That fork verifies ownership before Grail cleanup or item transfers, preserving Market stock and escrow on their separate pages. Older builds can mistake another plugin's items for Grail items. Replace your existing Grail On DLL while the game and loader are closed; keep only one active copy and follow the fork's installation/build instructions. Market itself does not require Grail On.
+
 Close the game and D2RLoader. Back up the mod, character saves and shared stash before changing its save format or adding inventory-page plugins. Enable D2RLoader's **extended save format** in this mod's loader configuration before using saved Salvage or Market escrow. This is a loader setting, not a `.curator` option. Removing this DLL does not convert an extended character save back to vanilla format. Use matching save backups when reverting.
 
 Extract the runtime ZIP into `mods/<YourMod>/`, preserving its paths:
@@ -203,7 +205,7 @@ Use the generated catalog as the exact authoring reference. It contains version,
 - **Empty Market:** remove search/dropdown restrictions, then check catalog/table/recipe compatibility. Never clear player ledgers to solve generation errors.
 - **Creator cannot save:** close game/loader, reopen a concurrently changed file, and check its catalog/password. Saves compare original bytes to prevent stale overwrites.
 - **Cannot buy/collect/return:** check payment and inventory space. If exact escrow cannot be found, retain ledger and saves for investigation. Do not create a replacement item or manually collect payment.
-- **Other inventory-page plugins:** each must restrict ownership/cleanup to its own page or hosted area. The Curator does not require Grail On, but an older page plugin claiming every custom-page item can interfere. Use versions with correct ownership checks. See hook inventory for shared channels.
+- **Other inventory-page plugins:** each must restrict ownership/cleanup to its own page or hosted area. Combining Market with Grail On requires [MadMike's Grail On fork 1.0.1 or newer](https://github.com/MadMike616/D2R-Tools/tree/main/plugins/grail-on); older builds can interfere with escrow. Market works without Grail On. See hook inventory for shared channels.
 - **Rollback:** close game/loader and restore matching backed-up data, `.curator`, Market state and saves. Removing this plugin does not return escrow or convert save formats. Collect/cancel listings and empty Salvage first when possible. Preserve other plugins' files/settings.
 
 Support reports should include plugin version, loader/game build, relevant errors, included services and reproducible steps. Keep private saves and local unlock keys out of public issues.
