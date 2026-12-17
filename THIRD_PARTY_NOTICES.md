@@ -4,6 +4,8 @@ The official D2RLoader PluginSDK 0.5.0 is used under MIT. Its unmodified vendore
 
 toml++ 3.4.0, copyright Mark Gillard, is used under MIT. Its header and notice are retained in `third_party/toml.hpp` and `third_party/TOMLPLUSPLUS-LICENSE.txt`.
 
+nlohmann JSON 3.12.0, copyright 2013–2025 Niels Lohmann, is used by native first-run setup under MIT. Its unmodified single header and license are retained in `third_party/nlohmann/`; CMake verifies header SHA-256 `aaf127c04cb31c406e5b04a63f1ae89369fccde6d8fa7cdda1ed4f32dfc5de63`. The runtime package includes `NLOHMANN_JSON_LICENSE.txt`. Filesystem/merge primitives were adapted from MadMike's MIT-licensed Charge Replenishment source and independently validated for this plugin's data and lifecycle.
+
 Native format research was compared with D2MOO's MIT-licensed `ItemsMagic.cpp`, Wild Healer's D2R-Tools and the RuffnecKk native-plugin sources. None of their implementation is compiled into this DLL. Their older offsets were not treated as current compatibility proof; the accessed layout is checked against current native witnesses and active tables.
 
 The default appearance references Blizzard's installed Dark Wanderer meshes, textures, skeleton and animations. Owned NPC/enemy descriptors and edited animation/timeline definitions isolate the Curator and remove inherited music/vocal/ambient effects while retaining footsteps. Original game resources remain unchanged. The Salvage background includes a game-derived grid reference to preserve native geometry. Blizzard's original game/UI/character asset rights are not granted by MIT, and an installed game is required.

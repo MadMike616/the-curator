@@ -213,17 +213,24 @@ def save(path,book,password='',reuse=None,expected=None):
         finally:temporary.unlink(missing_ok=True)
     return key,inspect(raw)[1]
 def outcomes(book):
-    catalog=validate_book(book);rules=book.get('scrap',{}).get('rules',[]);result=[]
-    for r in rules:result.append({'rule':r,'inputs':[]})
+    catalog=validate_book(book);rules=core.unified_salvage(book.get('scrap',{})).get('rules',[]);result=[]
+    for r in rules:
+        entry={'rule':r,'inputs':[]}
+        if r.get('rewards'):
+            entry['lottery']=deepcopy(r['rewards']);entry['lottery']['failure_chance_percent']=r.get('failure_chance_percent',0);entry['lottery']['enabled']=r.get('enabled',True)
+        result.append(entry)
     for item in catalog.values():
         if item.quest:continue
         for q in core.QUALITIES:
             for entry in result:
                 r=entry['rule']
+                if not r.get('enabled',True) or r.get('uniques') or r.get('sets'):continue
                 if r.get('qualities') and q not in r['qualities']:continue
                 if not r.get('codes') and not r.get('types') or item.code in r.get('codes',[]) or item.types.intersection(r.get('types',[])):
                     entry['inputs'].append((item.code,item.name,q));break
-    if book.get('scrap',{}).get('lottery',{}).get('enabled'):
-        result.append({'rule':{'id':'Lottery preset'},'inputs':[],'lottery':book['scrap']['lottery']})
+    for entry in result:
+        r=entry['rule']
+        for quality,key in ((7,'uniques'),(5,'sets')):
+            if r.get('enabled',True):entry['inputs'].extend(('',name,quality) for name in r.get(key,[]))
     if features_from(book)['market']:result.append({'rule':{'id':'Market'},'inputs':[],'market':book['market-catalog']})
     return result

@@ -159,10 +159,19 @@ def validate(model: dict, catalog: dict[str,CatalogItem]) -> list[str]:
     rules=scrap.get('rules',[]);ids=set();types=set().union(*(i.types for i in catalog.values()))
     if not isinstance(rules,list) or len(rules)>128:raise ValueError('Define at most 128 Scrap rules.')
     for rule in rules:
-        if set(rule)-{'id','codes','types','qualities','failure_chance_percent','output_mode','rolls','outputs'}:raise ValueError('Unknown Scrap rule field.')
+        if set(rule)-{'id','enabled','codes','types','qualities','uniques','sets','unique_records','set_records','failure_chance_percent','output_mode','rolls','outputs','rewards'}:raise ValueError('Unknown salvage recipe field.')
         name=rule.get('id')
         if not isinstance(name,str) or not name or len(name.encode('utf-8'))>64 or name in ids:raise ValueError('Rule IDs must be different nonempty names (at most 64 UTF-8 bytes).')
         ids.add(name)
+        if type(rule.get('enabled',True)) is not bool:raise ValueError(name+': recipe enabled must be true or false.')
+        for key in ('uniques','sets'):
+            names=rule.get(key,[])
+            if not isinstance(names,list) or len(names)>256 or any(not isinstance(n,str) or not n or len(n.encode('utf-8'))>256 for n in names):raise ValueError(name+': invalid named item selection.')
+            record_key='unique_records' if key=='uniques' else 'set_records'
+            if record_key in rule:
+                records=rule[record_key]
+                if not isinstance(records,list) or len(records)!=len(names):raise ValueError(name+': named variants must match the selected item names.')
+                for record in records:integer(record,0,100000,'Named input variant')
         for key in ('codes','types'):
             values=rule.get(key,[])
             if not isinstance(values,list) or len(values)>256 or any(not valid_code(v) for v in values):raise ValueError(f'{name}: invalid match {key}.')
@@ -172,24 +181,34 @@ def validate(model: dict, catalog: dict[str,CatalogItem]) -> list[str]:
         for value in qualities:integer(value,1,8,'Input quality')
         percentage(rule.get('failure_chance_percent',0),name+' failure chance')
         mode=rule.get('output_mode','independent')
-        if mode not in ('independent','weighted'):raise ValueError(f'{name}: choose independent or weighted outputs.')
+        if mode not in ('independent','weighted','grouped'):raise ValueError(f'{name}: choose a supported reward selection method.')
         rolls=integer(rule.get('rolls',1),1,16,name+' output rolls')
+        if mode=='grouped':
+            import lottery
+            lottery.validate(rule.get('rewards'),catalog)
+            if not rule.get('rewards') or not rule['rewards']['enabled'] or rule['rewards']['failure_chance_percent']!=0 or rule.get('outputs'):raise ValueError(name+': grouped rewards use the recipe failure chance and cannot also have direct outputs.')
+            continue
+        if 'rewards' in rule:raise ValueError(name+': grouped rewards require grouped selection.')
         outputs=rule.get('outputs',[])
         if not isinstance(outputs,list) or not 1<=len(outputs)<=32:raise ValueError(f'{name}: define 1–32 outputs.')
         maximum=0
         for output in outputs:
-            if set(output)-{'code','quality','quantity_min','quantity_max','chance_percent','weight','item_level'}:raise ValueError(f'{name}: unknown output field.')
+            if set(output)-{'code','quality','quantity_min','quantity_max','chance_percent','weight','item_level','record_id','record_key'}:raise ValueError(f'{name}: unknown output field.')
             code=output.get('code')
             if not valid_code(code) or code not in catalog:raise ValueError(f'{name}: unknown output code {code!r}.')
             integer(output.get('quality',2),1,8,'Output quality')
             if output.get('quality',2)==8:raise ValueError('Crafted rewards require a crafting recipe; direct generation cannot provide its fixed properties.')
+            if 'record_key' in output or 'record_id' in output:
+                if output.get('quality',2) not in (5,7):raise ValueError('Only unique/set rewards can select a named item.')
+                integer(output.get('record_id'),0,100000,'Named reward record')
+                if not isinstance(output.get('record_key'),str) or not output['record_key']:raise ValueError('Choose an exact named reward.')
             low=integer(output.get('quantity_min',1),1,64,'Minimum copies')
             high=integer(output.get('quantity_max',low),low,64,'Maximum copies')
             percentage(output.get('chance_percent',100),'Output chance')
             integer(output.get('weight',1),1,1000000,'Output weight');integer(output.get('item_level',1),1,99,'Output item level')
             maximum=max(maximum,high*rolls) if mode=='weighted' else maximum+high
         if maximum>64:raise ValueError(f'{name}: at most 64 output copies may be generated for one input.')
-        if not rule.get('codes') and not rule.get('types'):warnings.append(f'{name} matches every non-quest item of the selected qualities.')
+        if not rule.get('codes') and not rule.get('types') and not rule.get('uniques') and not rule.get('sets'):warnings.append(f'{name} matches every non-quest item of the selected qualities.')
     import lottery
     lottery.validate(scrap.get('lottery'),catalog)
     return warnings
@@ -201,6 +220,61 @@ def model_from(document: dict) -> dict:
     return {'categories':deepcopy(document.get('town-vendor',{}).get('categories',['Runes/Gems','Gear','Misc'])),
             **{profile:deepcopy(document.get(profile,defaults if profile=='stock' and shop else [])) for profile in STOCK_PROFILES},
             'scrap':deepcopy(document.get('scrap',{'enabled':False,'rules':[]}))}
+
+
+def unified_salvage(scrap):
+    """Present legacy pooled rewards as an ordinary last recipe, preserving odds."""
+    result=deepcopy(scrap);pooled=result.pop('lottery',None)
+    if pooled is not None:
+        used={r['id'] for r in result.get('rules',[])};name='Unique and set items';number=2
+        while name in used:name=f'Unique and set items {number}';number+=1
+        enabled=pooled.get('enabled',False);failure=pooled['failure_chance_percent']
+        pooled['enabled']=True;pooled['failure_chance_percent']=0
+        result.setdefault('rules',[]).append({'id':name,'enabled':enabled,'qualities':[5,7],
+            'failure_chance_percent':failure,'output_mode':'grouped','rewards':pooled})
+    return result
+
+
+def named_items(package,catalog):
+    """Resolve named selections using table keys and comment IDs, never base alone."""
+    result=[]
+    for quality,file,column in ((7,'uniqueitems.txt','code'),(5,'setitems.txt','item')):
+        path=package/'data/global/excel'/file
+        if not path.is_file():continue
+        source=read_table(path,('index','*ID',column));counts={}
+        for row in source:counts[row['index']]=counts.get(row['index'],0)+1
+        for row in source:
+            key=row['index'];code=row[column]
+            if not key or key=='Expansion' or code not in catalog or not row['*ID'].isdigit():continue
+            if row.get('spawnable')!='1' or row.get('disabled')=='1':continue
+            label=key
+            if counts[key]>1:
+                properties={row.get('prop'+str(n),'') for n in range(1,13)}
+                element=next((name for suffix,name in [('ltng','Lightning'),('cold','Cold'),('fire','Fire'),('pois','Poison')] if 'pierce-'+suffix in properties),'')
+                trigger='on death' if 'death-skill' in properties else 'on level up' if 'levelup-skill' in properties else ''
+                detail=' '.join(s for s in (element,trigger) if s)
+                label=key+' — '+(detail or 'variant '+row['*ID'])
+            result.append({'key':key,'record_id':int(row['*ID']),'quality':quality,'code':code,'name':label})
+    return result
+
+def validate_named_recipes(model,items):
+    """Check key, quality, base and variant together before saving to this mod."""
+    by_name={};by_record={}
+    for item in items:
+        by_name.setdefault((item['quality'],item['key']),[]).append(item)
+        by_record[(item['quality'],item['record_id'],item['key'],item['code'])]=item
+    for rule in unified_salvage(model['scrap']).get('rules',[]):
+        for quality,key,variants in ((7,'uniques','unique_records'),(5,'sets','set_records')):
+            for i,name in enumerate(rule.get(key,[])):
+                matches=by_name.get((quality,name),[])
+                if variants in rule:matches=[n for n in matches if n['record_id']==rule[variants][i]]
+                if not matches:raise ValueError(rule['id']+': named input does not match this mod: '+name)
+        rewards=list(rule.get('outputs',[]))
+        for mode in rule.get('rewards',{}).get('modes',[]):
+            for pool in mode['pools']:
+                for group in pool['groups']:rewards.extend(group['prizes'])
+        for output in rewards:
+            if 'record_key' in output and (output['quality'],output['record_id'],output['record_key'],output['code']) not in by_record:raise ValueError(rule['id']+': named reward does not match this mod: '+output['record_key'])
 
 
 def value_text(value) -> str:
@@ -292,12 +366,15 @@ def render_owned(model: dict, newline: str) -> str:
     if model['scrap'].get('rules')==[]:lines.append('rules = []')
     for rule in model['scrap'].get('rules',[]):
         lines+=['','[[scrap.rules]]']
-        for key in ('id','codes','types','qualities','failure_chance_percent','output_mode','rolls'):
+        for key in ('id','enabled','codes','types','qualities','uniques','sets','unique_records','set_records','failure_chance_percent','output_mode','rolls'):
             if key in rule:lines.append(key+' = '+value_text(rule[key]))
-        for output in rule['outputs']:
+        for output in rule.get('outputs',[]):
             lines+=['','[[scrap.rules.outputs]]']
-            for key in ('code','quality','quantity_min','quantity_max','chance_percent','weight','item_level'):
+            for key in ('code','quality','quantity_min','quantity_max','chance_percent','weight','item_level','record_id','record_key'):
                 if key in output:lines.append(key+' = '+value_text(output[key]))
+        if 'rewards' in rule:
+            import lottery
+            lines.extend(lottery.render(rule['rewards'],newline,'scrap.rules.rewards').splitlines())
     import lottery
     return newline.join(lines)+newline+lottery.render(model['scrap'].get('lottery'),newline)
 
@@ -499,6 +576,7 @@ class Session:
 
     def plan(self,model: dict,name: str,features=None,extras=None):
         warnings=validate(model,self.catalog);plan=dict(self.appearance_plan)
+        validate_named_recipes(model,named_items(self.package,self.catalog))
         excluded=self.document.get('iht',{}).get('exclude') is True
         for path in (self.config,self.mirror):
             if path==self.mirror and excluded:

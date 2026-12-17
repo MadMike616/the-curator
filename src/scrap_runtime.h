@@ -257,7 +257,7 @@ bool SamePending(const PendingRoll& value,PlayerHandle player,const Items::ItemI
 }
 bool ProcessItem(PlayerHandle player,const Items::ItemInfo& item,bool& failed) {
     if(IsReward(item))return false;
-    const auto* rule=Scrap::Match(settings,definitions,item.code,static_cast<unsigned>(item.quality));
+    const auto* rule=Scrap::Match(settings,definitions,item.code,static_cast<unsigned>(item.quality),item.qualityRecordId);
     if(!rule)return false;
     Scrap::RollResult roll;
     {
@@ -267,7 +267,7 @@ bool ProcessItem(PlayerHandle player,const Items::ItemInfo& item,bool& failed) {
         else {
             if(pendingRolls.size()>=4096)return false;
             if(rule->lottery)roll=Scrap::RollLottery(settings.lottery,[](std::uint64_t upper){return std::uniform_int_distribution<std::uint64_t>(0,upper-1)(randomEngine);});
-            else roll=Scrap::Roll(*rule,[](unsigned upper){return std::uniform_int_distribution<unsigned>(0,upper-1)(randomEngine);});
+            else roll=Scrap::RollRecipe(*rule,[](std::uint64_t upper){return std::uniform_int_distribution<std::uint64_t>(0,upper-1)(randomEngine);});
             pendingRolls.push_back({player,item,generation.load(),roll});
         }
     }
@@ -729,7 +729,7 @@ bool Initialize(const PluginContext* context,const std::filesystem::path& packag
         for(const auto& output:rule.outputs){if(!definitions.contains(output.code)){error="Unknown scrap output item code.";return false;}
             if(!Scrap::QualityAllowed(definitions.at(output.code),output.quality)){error="Scrap output quality is not legal for its item type.";return false;}}
     }
-    if(!Scrap::ValidateLottery(package,settings.lottery,definitions,error))return false;
+    if(!Scrap::ValidateRecipes(package,settings,definitions,error))return false;
     const ResourceService* resources{};const ItemInteractionService* interactions{};const SharedEventService* events{};
     if(context->QueryService(&inventory)!=ServiceQueryResult::Success||!HasInventoryServiceField(inventory,InventoryServiceRequiredSize)
         

@@ -7,6 +7,13 @@ D2RL_PLUGIN_MANIFEST_RESOURCE_ID RCDATA { D2RL_PLUGIN_RESOURCE_DWORD(D2RL_PLUGIN
 1101 RCDATA "scrap-cursor.sprite"
 1102 RCDATA "scrap-cursor.lowend.sprite"
 1103 RCDATA "../presets/base.curator"
+1110 RCDATA "../resources/curator-model.json"
+1111 RCDATA "../resources/curator-state-machine.json"
+1112 RCDATA "../resources/curator-combined.animations"
+1113 RCDATA "../resources/curator-combined.timelines"
+1114 RCDATA "../resources/curator_strings.json"
+1115 RCDATA "../resources/market-strings.json"
+1116 RCDATA "../resources/setup-strings.json"
 D2RL_PLUGIN_CONFIG_RESOURCE_ID RCDATA "../config/madmike-town-vendor.toml"
 VS_VERSION_INFO VERSIONINFO
  FILEVERSION TOWN_VENDOR_FILE_VERSION

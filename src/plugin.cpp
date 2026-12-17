@@ -6,6 +6,7 @@
 #include <windows.h>
 #include "recipe_file.h"
 #include "mod_paths.h"
+#include "setup.h"
 #include <atomic>
 #include <cstdio>
 #include <string_view>
@@ -635,6 +636,12 @@ D2RL_PLUGIN_EXPORT auto D2RLoaderLoadPlugin(const D2RL::PluginContext* context) 
     try {
         if(!context||context->GetApi()==nullptr||context->loadScope!=D2RL::LoadScope::Mod||!context->exeBase||!context->modDirectory)return false;
         imageBase=context->exeBase;owner=context;
+        std::string setupError;const auto setup=Setup::Ensure(context,setupError);
+        if(setup==Setup::Result::Failed)return false;
+        if(setup==Setup::Result::Installed){
+            Setup::ShowInstalledNotice();
+            return true; // Remain inactive until a complete restart loads the new data.
+        }
         auto package=std::filesystem::path(context->modDirectory);
         if(!std::filesystem::is_regular_file(package/L"data/global/excel/monstats.txt")&&context->activeMod) {
             const auto mod=std::filesystem::path(std::u8string_view(reinterpret_cast<const char8_t*>(context->activeMod)));

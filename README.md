@@ -5,18 +5,24 @@ A configurable town merchant, Salvage service and persistent barter Market for o
 The Curator appears beside the stash in every town. Mod authors choose its services in one `.curator` file:
 
 - **Trade:** an optional native shop for mod-specific items, with one to four stock tabs and normal gold prices.
-- **Salvage:** ordered conversion recipes or a weighted reward lottery, with an independent saved inventory page.
+- **Salvage:** one list of recipes, checked from top to bottom. Specific items can precede general categories, with fixed rewards or weighted reward groups and an independent saved inventory page.
 - **Market:** rotating item offers, finished runewords, rune/gem/key packs, and player listings with persistent escrow, sale notifications and payments to collect.
 
-The supplied `base.curator` **omits Shop entirely**. It enables Salvage and Market, includes an example Salvage lottery, and uses the accompanying base-game pricing database. It contains no custom mod item codes or mod-specific named prices. Custom mods should compile a matching Market catalog for their modified named items or affix tables.
+The supplied `base.curator` **omits Shop entirely**. It enables Salvage and Market, includes example grouped Salvage rewards, and uses the accompanying base-game pricing database. It contains no custom mod item codes or mod-specific named prices. Custom mods should compile a matching Market catalog for their modified named items or affix tables.
 
 ## Install and configure
 
-Download the Windows x64 runtime ZIP from [Releases](https://github.com/MadMike616/the-curator/releases), extract it into the selected mod root, then follow the **[complete installation and authoring guide](GUIDE.md)**. The DLL alone is not a complete installation: the Curator needs its merged NPC, localization and town-placement data.
+Download the Windows x64 runtime ZIP from [Releases](https://github.com/MadMike616/the-curator/releases) and extract it into the selected mod root. On first launch the **DLL installs its own Curator data**, backs up replaced files, preserves existing recipes/settings, and asks for a full D2RLoader restart. It **automatically creates the active `.curator` file when one is missing**: Salvage and Market are enabled, Shop is disabled, example Salvage rewards are included, and the Market uses the supplied base-game item catalog and price rules. An existing active file is preserved. Completed installs are skipped. **No PowerShell commands or installer EXE are required.**
 
-The guide covers extraction, the preserving data installer, Creator, `.curator` sections, Shop stock, Salvage recipes, lottery odds, pricing, custom catalogs, save compatibility and troubleshooting. **[BUILD.md](BUILD.md)** covers building the DLL and Creator, dependencies, tests and packaging.
+The guide has separate, numbered instructions for **[players adding Curator to an existing mod](GUIDE.md#method-a-add-curator-to-your-own-mod)** and **[creators distributing a ready-to-play mod](GUIDE.md#method-b-distribute-a-ready-to-play-mod)**. Players downloading a fully prepared mod follow its creator's short installation instructions; the creator performs data extraction and setup beforehand.
+
+When required originals are absent from the loose mod, supply extracted base files using **Ladik's Casc Viewer** as the guide describes. They cannot be bundled with the plugin, and SDK 0.5.0 provides no supported archive-file reading service for retrieving them automatically. Existing loose mod files take priority. Customized/unsupported town layouts are refused for manual review.
+
+**Creator is optional**, supplied in a separate Creator ZIP for mod authors who want to edit stock, Salvage recipes/reward groups, Market catalogs or `.curator` files. It is not needed to install or play with an existing file. Keep its sibling `_internal` folder. **[BUILD.md](BUILD.md)** covers building, tests and packaging.
 
 Requires a Windows x64 D2RLoader host providing SDK **0.5.0 / ABI 5** services, supported offline expansion play and D2RLoader extended saves for persistent custom inventory pages. Native contracts were audited against D2R **3.4.95032 / D2RLoader 1.4.1**; required bytes, layouts and services are checked at runtime. Unsupported contracts fail closed. There is no blanket executable-version gate. See [HOOK_INVENTORY.md](HOOK_INVENTORY.md) for interception sites and compatibility limits.
+
+Select extended saves through D2RLoader after backing up existing saves. The Curator does not silently change the loader's save-format setting or convert character saves; that separate choice affects the whole mod and rollback compatibility.
 
 **Using Market together with Grail On requires [MadMike's Grail On fork, version 1.0.1 or newer](https://github.com/MadMike616/D2R-Tools/tree/main/plugins/grail-on).** Its page-ownership fix keeps Market stock and listed items out of Grail cleanup. Older Grail On builds can interfere with Market escrow. Replace the existing Grail On DLL with the fixed fork; do not install both copies. Market also works without Grail On installed.
 

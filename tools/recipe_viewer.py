@@ -51,7 +51,8 @@ def describe(book,entry):
         value=entry['market'];return f"Market: {len(value['entries']):,} item templates and {len(value['currencies'])} payment currencies.\n\nEdit Market settings or import/export its source in the Market tab. Definitions are compressed independently and loaded on first Market use."
     if 'lottery' in entry:
         import lottery
-        return lottery.summary(entry['lottery'])
+        r=entry['rule'];names=r.get('uniques',[])+r.get('sets',[])
+        return r['id']+'\n'+('Specific items: '+', '.join(names) if names else 'Qualities: '+', '.join(core.QUALITIES[q] for q in r.get('qualities',[])) if r.get('qualities') else 'All matching non-quest items')+'\nFirst matching recipe wins; broader recipes below handle remaining items.\n\n'+lottery.summary(entry['lottery'])
     r=entry['rule'];catalog=files.validate_book(book);failure=float(r.get('failure_chance_percent',0));mode=r.get('output_mode','independent');rolls=r.get('rolls',1)
     lines=[r['id'],f"Failure: {failure:g}% — destroys the entire input and socket contents.",f"Mode: {mode}; weighted draws: {rolls}.",
       'Quest items are protected. Only the first matching rule handles an item.','', 'Possible rewards:']
@@ -59,7 +60,7 @@ def describe(book,entry):
     for o in r['outputs']:
         chance=o.get('chance_percent',100)/100 if mode=='independent' else 1-(1-o.get('weight',1)/weight)**rolls
         chance*=1-failure/100;lo=o.get('quantity_min',1);hi=o.get('quantity_max',lo)
-        copies=str(lo) if lo==hi else f'{lo}–{hi}';name=catalog[o['code']].name
+        copies=str(lo) if lo==hi else f'{lo}–{hi}';name=o.get('record_key',catalog[o['code']].name)
         basis=f"{o.get('chance_percent',100):g}% after the failure check" if mode=='independent' else f"weight {o.get('weight',1)}/{weight}; copies per selected draw"
         lines += [f"• {copies} × {name} [{o['code']}], {core.QUALITIES[o.get('quality',2)]}, level {o.get('item_level',1)}",
           f'  {basis}; chance of at least one per input: {chance*100:.4g}%.']

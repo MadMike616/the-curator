@@ -2,9 +2,9 @@
 
 ## Requirements
 
-Windows x64; Visual Studio C++ x64 tools including MASM, Windows SDK and resource compiler; CMake 3.29+; Ninja; PowerShell; Python 3.11+ with Tk. Release qualification uses MSVC 19.51.36260.0, CMake 4.3.0, Ninja 1.13.2 and CPython 3.13.14. Use the x64 Visual Studio Developer Command Prompt and Ninja. Build/generated files stay outside this source folder.
+Windows x64; Visual Studio C++ x64 tools including MASM, Windows SDK and resource compiler; CMake 3.29+; Ninja; PowerShell; Python 3.11+ with Tk. Release qualification uses MSVC 19.51.36260.0, CMake 4.3.1-msvc1, Ninja 1.13.2 and CPython 3.13.14. Use the x64 Visual Studio Developer Command Prompt and Ninja. Build/generated files stay outside this source folder.
 
-The official PluginSDK **0.5.0 / ABI 5** headers are vendored under `third_party/PluginSDK`. `PIN.json` records exact input hashes and upstream origin; configuration verifies them. No Git metadata or external SDK checkout is required. toml++ 3.4.0 is supplied with its MIT notice. Creator/asset dependencies are pinned in `requirements-build.txt`: Pillow 12.2.0 and PyInstaller 6.19.0. A networked dependency restore uses:
+The official PluginSDK **0.5.0 / ABI 5** headers are vendored under `third_party/PluginSDK`. `PIN.json` records exact input hashes and upstream origin; configuration verifies them. No Git metadata or external SDK checkout is required. toml++ 3.4.0 and nlohmann JSON 3.12.0 are supplied with MIT notices; CMake verifies the JSON header hash. Creator/asset dependencies are pinned in `requirements-build.txt`: Pillow 12.2.0 and PyInstaller 6.19.0. A networked dependency restore uses:
 
 ```powershell
 python -m pip install -r requirements-build.txt
@@ -18,18 +18,24 @@ From an x64 Developer Command Prompt, inside this source folder:
 cmake --preset windows-x64-release
 cmake --build --preset windows-x64-release
 ctest --preset windows-x64-release
+cpack --preset windows-x64-release
+```
+
+The DLL embeds first-run setup, appearance, localization and the default recipe. The standard runtime is complete without Creator, Python, PowerShell or a setup helper. PowerShell/Python in this document are build prerequisites only. To additionally build the optional mod-authoring tool:
+
+```text
 python tools/build_creator.py ../build/curator-creator
 cmake --preset windows-x64-release -DTOWN_VENDOR_CREATOR_DIST="../build/curator-creator/dist/Merchant Creator"
 cpack --preset windows-x64-release
 ```
 
-Use an absolute `TOWN_VENDOR_CREATOR_DIST` path if your shell resolves the relative example differently. CPack must receive the complete frozen folder, including `_internal`. Creator uses Windows bcrypt/DPAPI/cabinet APIs; its encryption tests run on Windows. The standard runtime package is incomplete without Creator. Build definitions, not wrappers, are authoritative. `build-release.cmd` and `test.cmd` only invoke CMake.
+Use an absolute `TOWN_VENDOR_CREATOR_DIST` path if your shell resolves the relative example differently. CPack must receive the complete frozen folder, including `_internal`, and produces a separate `-creator-windows-x64.zip`. Creator uses Windows bcrypt/DPAPI/cabinet APIs; its encryption tests run on Windows. Build definitions, not wrappers, are authoritative. `build-release.cmd` and `test.cmd` only invoke CMake and are source-only conveniences.
 
 The native project declares C++, RC and ASM_MASM. CMake generates version metadata from `VERSION`, gold/amethyst cursor sprites, Salvage background/layouts and the Market panel. Editable artwork, prompts, model definitions and generators are included. Reviewed generated `resources/market-catalog.toml`, `presets/base.curator` and `presets/salvage-example.toml` are normal build inputs: no private game dump is needed to compile.
 
 ## Tests and external inputs
 
-The standard CTest suite runs native service/transaction/UI doubles and portable Python checks using shipped fixtures. It does not launch a game. `tests/test_runeword_bases.py` independently checks inheritance, socket thresholds and table parsing. `python tests/creator_smoke.py --mod <mod> --report <json>` performs a read-only UI/roundtrip/appearance-plan check against a prepared mod; it never commits the plan.
+The standard CTest suite runs native service/transaction/UI doubles and portable Python checks using shipped fixtures. It does not launch a game. Native setup tests exercise preserving merges, stale edits, path confinement, token-last completion, rollback and retry; recipe tests cover first-match precedence, exact unique/set identity, same-name variants, named output index translation and grouped 64-bit weights. The editor tests verify visible legacy rewards, unchanged odds, reordering and file roundtrips. `tests/test_runeword_bases.py` independently checks inheritance, socket thresholds and table parsing. `python tests/creator_smoke.py --mod <mod> --report <json>` performs a read-only UI/roundtrip/appearance-plan check against a prepared mod; it never commits the plan.
 
 Additional historical native and editor regression suites accept a separately supplied fixture package or explicit `--mod`/`--output` paths. Those table-specific tests require matching extracted game/mod definitions and synthetic test-save locations. They are optional, are not evidence of compatibility with an arbitrary mod, and are not implicit clean-build prerequisites. Private character saves and executable captures are not distributed. Native expected-byte regeneration (`tools/generate_profile.py`) deliberately requires the separately retained audited capture digest; generated profile headers are supplied for normal builds.
 
@@ -48,6 +54,6 @@ python tools/build_presets.py --salvage presets/salvage-example.toml --market re
 
 ## Publication verification
 
-Commit the final source and tag `v1.0.0`. CPack's Source component creates the complete `madmike-town-vendor-1.0.0-source/` export; extract the actual ZIP into a fresh folder and repeat the documented Release build/tests/Creator/package steps there. Publish the runtime from that clean build, its source ZIP, `release-manifest.json` and `SHA256SUMS.txt`. Do not distribute object/PDB/import-library files, caches, personal configs, Market ledgers or installation tokens. Verify x64/Release, loader ABI resource, exports, MadMike author, FileVersion/ProductVersion and package hashes. Clean-build success is not a claim of byte-for-byte reproducibility.
+Commit the final source and tag `v1.1.0`. CPack's Source component creates the complete `madmike-town-vendor-1.1.0-source/` export; extract the actual ZIP into a fresh folder and repeat the documented Release build/tests/package steps there. Publish the runtime from that clean build, its source ZIP, optional Creator ZIP, `release-manifest.json` and `SHA256SUMS.txt`. Do not distribute object/PDB/import-library files, caches, personal configs, Market ledgers or installation tokens. Verify x64/Release, loader ABI resource, exports, MadMike author, FileVersion/ProductVersion and package hashes. Clean-build success is not a claim of byte-for-byte reproducibility.
 
 User-run testing through D2RLoader remains necessary for native gameplay, UI placement, purchase/return/collection, save/reload and plugin interactions. Record exact qualification and limits in the manifest.

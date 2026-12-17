@@ -51,22 +51,22 @@ def validate(value,catalog):
         if maximum_count*maximum_copies>64:raise ValueError('Lottery exceeds 64 output items per input.')
     if prize_count>8192:raise ValueError('Too many lottery prizes.')
 
-def render(value,newline='\n'):
+def render(value,newline='\n',prefix='scrap.lottery'):
     import editor_core as core
     if value is None:return ''
     lines=[]
     def emit(path,row,keys,array=False):
         lines.extend(['',('[[%s]]' if array else '[%s]')%path])
         lines.extend(k+' = '+core.value_text(row[k]) for k in keys if k in row)
-    emit('scrap.lottery',value,['enabled','failure_chance_percent'])
+    emit(prefix,value,['enabled','failure_chance_percent'])
     for mode in value['modes']:
-        emit('scrap.lottery.modes',mode,['id','weight','count_weights'],True)
+        emit(prefix+'.modes',mode,['id','weight','count_weights'],True)
         for pool in mode['pools']:
-            emit('scrap.lottery.modes.pools',pool,['id','weight'],True)
+            emit(prefix+'.modes.pools',pool,['id','weight'],True)
             for group in pool['groups']:
-                emit('scrap.lottery.modes.pools.groups',group,['id','weight'],True)
+                emit(prefix+'.modes.pools.groups',group,['id','weight'],True)
                 for prize in group['prizes']:
-                    emit('scrap.lottery.modes.pools.groups.prizes',prize,['code','quality','item_level','quantity_min','quantity_max','weight','record_id','record_key','name'],True)
+                    emit(prefix+'.modes.pools.groups.prizes',prize,['code','quality','item_level','quantity_min','quantity_max','weight','record_id','record_key','name'],True)
     return newline.join(lines)+newline
 
 def outcomes(value):
@@ -84,8 +84,8 @@ def outcomes(value):
     return result
 
 def summary(value):
-    if not value:return 'No lottery preset.'
-    lines=[f"Failure: {value['failure_chance_percent']:g}%. Every non-quest Unique/Set input rolls independently.",
+    if not value:return 'No salvage rewards configured.'
+    lines=[f"Failure: {value['failure_chance_percent']:g}%. Every matching input rolls independently.",
         'Affixes use fresh native game rolls. Required level is derived normally.','']
     for row in outcomes(value):
         p=row['prize'];quantity=str(p.get('quantity_min',1))

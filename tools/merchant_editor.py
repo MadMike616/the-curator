@@ -26,6 +26,32 @@ def quality_value(text,options):
 
 def quality_options(options):return [f'{n} — {name}' for n,name in options.items()]
 
+REWARD_MODES={'independent':'Each reward separately','weighted':'Choose by weight','grouped':'Choose from reward groups'}
+
+def reward_name(parent,row,catalog):
+    named=getattr(parent.winfo_toplevel(),'curator_named',[])
+    match=next((n for n in named if n['quality']==row.get('quality',2) and n['record_id']==row.get('record_id') and n['key']==row.get('record_key') and n['code']==row['code']),None)
+    return match['name'] if match else row.get('record_key',catalog[row['code']].name)
+
+class NamedPicker(tk.Toplevel):
+    def __init__(self,parent,items,multiple=False):
+        super().__init__(parent);self.title('Choose a unique or set item');self.geometry('800x560');self.result=[];self.items=items
+        self.transient(parent);self.columnconfigure(0,weight=1);self.rowconfigure(1,weight=1)
+        self.search=tk.StringVar();entry=ttk.Entry(self,textvariable=self.search);entry.grid(row=0,column=0,sticky='ew',padx=12,pady=12)
+        frame,self.view=tree(self,('Item','Quality','Base code'),(480,90,90));frame.grid(row=1,column=0,sticky='nsew',padx=12)
+        self.view.configure(selectmode='extended' if multiple else 'browse');self.view.bind('<Double-1>',lambda _:self.accept())
+        bottom=ttk.Frame(self,padding=12);bottom.grid(row=2,column=0,sticky='ew')
+        ttk.Label(bottom,text='Search a name. Ctrl/Shift selects multiple items.' if multiple else 'Search and choose an exact item.').pack(side='left')
+        ttk.Button(bottom,text='Choose',command=self.accept).pack(side='right');ttk.Button(bottom,text='Cancel',command=self.destroy).pack(side='right',padx=8)
+        self.search.trace_add('write',lambda *_:self.populate());self.populate();entry.focus_set();self.grab_set()
+    def populate(self):
+        needle=self.search.get().strip().casefold();self.view.delete(*self.view.get_children())
+        for i,item in enumerate(self.items):
+            if not needle or needle in (item['name']+' '+item['code']).casefold():self.view.insert('','end',iid=str(i),values=(item['name'],core.QUALITIES[item['quality']],item['code']))
+    def accept(self):
+        self.result=[self.items[int(i)] for i in self.view.selection()]
+        if self.result:self.destroy()
+
 
 class Picker(tk.Toplevel):
     def __init__(self,parent,catalog,multiple=False):
@@ -55,13 +81,14 @@ class Picker(tk.Toplevel):
 
 
 class ItemDialog(tk.Toplevel):
-    def __init__(self,parent,catalog,entry,categories=None):
+    def __init__(self,parent,catalog,entry,categories=None,*,pooled=False):
         super().__init__(parent);self.title('Stock item' if categories else 'Salvage output');self.resizable(False,False)
         self.transient(parent);self.catalog=catalog;self.entry=deepcopy(entry);self.categories=categories;self.result=None;self.vars={}
+        self.pooled=pooled
         body=ttk.Frame(self,padding=18);body.grid();body.columnconfigure(1,weight=1)
         self.field(body,0,'Item code','code',entry.get('code','r01'))
         ttk.Button(body,text='Browse…',command=self.choose).grid(row=0,column=2,padx=(10,0))
-        options=core.STOCK_QUALITIES if categories else core.QUALITIES
+        options=core.STOCK_QUALITIES if categories else {q:name for q,name in core.QUALITIES.items() if q!=8}
         self.options=options
         self.field(body,1,'Quality','quality',f"{entry.get('quality',2)} — {options[entry.get('quality',2)]}",quality_options(options))
         if categories:
@@ -71,10 +98,12 @@ class ItemDialog(tk.Toplevel):
         else:
             self.field(body,2,'Minimum copies','quantity_min',entry.get('quantity_min',1))
             self.field(body,3,'Maximum copies','quantity_max',entry.get('quantity_max',entry.get('quantity_min',1)))
-            self.field(body,4,'Chance % (independent)','chance_percent',entry.get('chance_percent',100))
-            self.field(body,5,'Weight (weighted)','weight',entry.get('weight',1))
+            if pooled:self.vars['chance_percent']=tk.StringVar(value='100')
+            else:self.field(body,4,'Chance % (each reward)','chance_percent',entry.get('chance_percent',100))
+            self.field(body,5,'Relative chance' if pooled else 'Weight (choose by weight)','weight',entry.get('weight',1))
             self.field(body,6,'Item level','item_level',entry.get('item_level',1))
-            note='Chance is used in Independent mode; weight in Weighted mode.\nCopies are separate rewards for each input item.'
+            ttk.Button(body,text='Choose unique / set item…',command=self.choose_named).grid(row=7,column=0,columnspan=3,sticky='w',pady=6)
+            note='The relative chance applies within this reward group.\nCopies are separate rewards for each input item.' if pooled else 'Chance is used for each reward separately; weight when choosing by weight.\nCopies are separate rewards for each input item.'
         ttk.Label(body,text=note,foreground='#555555').grid(row=8,column=0,columnspan=3,sticky='w',pady=(14,12))
         buttons=ttk.Frame(body);buttons.grid(row=9,column=0,columnspan=3,sticky='e')
         ttk.Button(buttons,text='Cancel',command=self.destroy).pack(side='right',padx=(8,0));ttk.Button(buttons,text='Apply',command=self.accept).pack(side='right')
@@ -90,6 +119,14 @@ class ItemDialog(tk.Toplevel):
         picker=Picker(self,self.catalog);self.wait_window(picker)
         if picker.result:self.vars['code'].set(picker.result[0])
 
+    def choose_named(self):
+        items=getattr(self.winfo_toplevel().master.winfo_toplevel(),'curator_named',[])
+        if not items:messagebox.showinfo('Choose a mod','Open Creator for the target mod to browse its unique/set items.',parent=self);return
+        picker=NamedPicker(self,items);self.wait_window(picker)
+        if picker.result:
+            selected=picker.result[0];self.entry.update(record_id=selected['record_id'],record_key=selected['key'])
+            self.vars['code'].set(selected['code']);self.vars['quality'].set(f"{selected['quality']} — {core.QUALITIES[selected['quality']]}")
+
     def accept(self):
         try:
             row={'code':self.vars['code'].get().strip(),'quality':quality_value(self.vars['quality'].get(),self.options)}
@@ -101,7 +138,13 @@ class ItemDialog(tk.Toplevel):
                 for key in ('quantity_min','quantity_max','weight','item_level'):row[key]=int(self.vars[key].get())
                 row['chance_percent']=float(self.vars['chance_percent'].get())
                 core.integer(row['quantity_min'],1,64,'Minimum copies');core.integer(row['quantity_max'],row['quantity_min'],64,'Maximum copies')
-                core.integer(row['weight'],1,1000000,'Weight');core.integer(row['item_level'],1,99,'Item level');core.percentage(row['chance_percent'],'Output chance')
+                core.integer(row['weight'],1,10**12 if self.pooled else 1000000,'Weight');core.integer(row['item_level'],1,99,'Item level');core.percentage(row['chance_percent'],'Output chance')
+                if row['quality'] in (5,7):
+                    candidates=getattr(self.master.winfo_toplevel(),'curator_named',[])
+                    exact=[n for n in candidates if n['quality']==row['quality'] and n['code']==row['code'] and n['key']==self.entry.get('record_key') and n['record_id']==self.entry.get('record_id')]
+                    if exact:row.update(record_id=exact[0]['record_id'],record_key=exact[0]['key'])
+                    elif self.entry.get('record_key') and self.entry.get('code')==row['code'] and self.entry.get('quality')==row['quality']:row.update(record_id=self.entry['record_id'],record_key=self.entry['record_key'])
+                    else:raise ValueError('Use Choose unique / set item to select the exact reward.')
             self.result=row;self.destroy()
         except ValueError as error:messagebox.showerror('Check item settings',str(error),parent=self)
 
@@ -109,11 +152,14 @@ class ItemDialog(tk.Toplevel):
 class Editor(ttk.Frame):
     def __init__(self,root,session):
         super().__init__(root,padding=16);self.root=root;self.session=session;self.model=deepcopy(session.model)
+        self.model['scrap']=core.unified_salvage(self.model['scrap'])
+        root.curator_named=core.named_items(session.package,session.catalog) if hasattr(session,'package') else []
+        self.pooled_editor=None;self.draft_rewards=None;self.draft_uniques=[];self.draft_sets=[];self.draft_unique_records=[];self.draft_set_records=[]
         self.selected_rule=None;self.draft_outputs=[];self.draft_original=None;self.loading_rule=False;self.search_after=None
         self.grid(sticky='nsew');root.columnconfigure(0,weight=1);root.rowconfigure(0,weight=1)
         self.columnconfigure(0,weight=1);self.rowconfigure(1,weight=1)
         heading=ttk.Frame(self);heading.grid(row=0,column=0,sticky='ew',pady=(0,14));heading.columnconfigure(1,weight=1)
-        ttk.Label(heading,text='Custom Town Merchant/Salvager',font=('Segoe UI',15,'bold')).grid(row=0,column=0,sticky='w',padx=(0,25))
+        ttk.Label(heading,text='The Curator',font=('Segoe UI',15,'bold')).grid(row=0,column=0,sticky='w',padx=(0,25))
         ttk.Label(heading,text='Merchant & Salvage editor',font=('Segoe UI',12)).grid(row=0,column=1,sticky='w')
         ttk.Label(heading,text=session.mod.name,foreground='#555555').grid(row=0,column=2,sticky='e')
         import recipe_file as files,market_data
@@ -128,7 +174,7 @@ class Editor(ttk.Frame):
         for key,label in [('shop','Shop'),('salvage','Salvage'),('market','Market')]:ttk.Checkbutton(choices,text=label,variable=self.features[key],command=self.feature_changed).pack(side='left',padx=8)
         self.notebook=ttk.Notebook(self);self.notebook.grid(row=1,column=0,sticky='nsew')
         self.stock_tab=ttk.Frame(self.notebook,padding=12);self.scrap_tab=ttk.Frame(self.notebook,padding=12)
-        self.notebook.add(self.stock_tab,text='  Merchant stock  ');self.notebook.add(self.scrap_tab,text='  Salvage rules  ')
+        self.notebook.add(self.stock_tab,text='  Merchant stock  ');self.notebook.add(self.scrap_tab,text='  Salvage  ')
         self.build_stock();self.build_scrap();self.build_market()
         footer=ttk.Frame(self);footer.grid(row=2,column=0,sticky='ew',pady=(14,0));footer.columnconfigure(0,weight=1)
         self.status=tk.StringVar(value='Changes take effect after restarting D2RLoader. Saves include backups and the IHT copy.')
@@ -334,50 +380,89 @@ class Editor(ttk.Frame):
         tab=self.scrap_tab;tab.columnconfigure(0,weight=1);tab.rowconfigure(1,weight=1)
         head=ttk.Frame(tab);head.grid(row=0,column=0,sticky='ew',pady=(0,12));self.scrap_enabled=tk.BooleanVar(value=self.model['scrap'].get('enabled',False))
         ttk.Checkbutton(head,text='Enable Salvage',variable=self.scrap_enabled).pack(side='left',padx=(0,24))
-        ttk.Label(head,text='Rules run from top to bottom. The first matching rule is used for each item.',foreground='#555555').pack(side='left')
+        ttk.Label(head,text='Recipes run from top to bottom. Put specific items above general categories; the first match is used.',foreground='#555555').pack(side='left')
         panes=ttk.Panedwindow(tab,orient='horizontal');panes.grid(row=1,column=0,sticky='nsew')
         left=ttk.Frame(panes,padding=(0,0,12,0));right=ttk.Frame(panes,padding=(12,0,0,0));panes.add(left,weight=1);panes.add(right,weight=4)
         left.columnconfigure(0,weight=1);left.rowconfigure(0,weight=1)
-        frame,self.rule_view=tree(left,('Rule',),(220,),18);self.rule_view.configure(selectmode='browse');frame.grid(row=0,column=0,sticky='nsew')
+        frame,self.rule_view=tree(left,('Salvage recipes',),(260,),18);self.rule_view.configure(selectmode='browse');frame.grid(row=0,column=0,sticky='nsew')
         self.rule_view.bind('<<TreeviewSelect>>',self.select_rule)
         controls=ttk.Frame(left);controls.grid(row=1,column=0,sticky='ew',pady=(10,0))
-        for text,action in [('Add',self.add_rule),('Remove',self.remove_rule),('↑',lambda:self.move_rule(-1)),('↓',lambda:self.move_rule(1))]:ttk.Button(controls,text=text,command=action,width=7 if len(text)>1 else 3).pack(side='left',padx=2)
+        for column,(text,action) in enumerate([('Add',self.add_rule),('Copy',self.copy_rule),('Remove',self.remove_rule)]):
+            controls.columnconfigure(column,weight=1);ttk.Button(controls,text=text,command=action,width=0).grid(row=0,column=column,sticky='ew',padx=2)
+        order=ttk.Frame(controls);order.grid(row=1,column=0,columnspan=3,sticky='ew',pady=(5,0))
+        ttk.Button(order,text='Move up',command=lambda:self.move_rule(-1)).pack(side='left',expand=True,fill='x',padx=2);ttk.Button(order,text='Move down',command=lambda:self.move_rule(1)).pack(side='left',expand=True,fill='x',padx=2)
         right.columnconfigure(0,weight=1);right.rowconfigure(1,weight=1)
-        match=ttk.Labelframe(right,text='Match input items',padding=12);match.grid(row=0,column=0,sticky='ew',pady=(0,12));match.columnconfigure(1,weight=1)
+        match=ttk.Labelframe(right,text='Match input items',padding=12);self.match_panel=match;match.grid(row=0,column=0,sticky='ew',pady=(0,12));match.columnconfigure(1,weight=1)
+        self.empty_salvage=ttk.Label(right,text='No salvage recipes yet. Use Add to create one, or Load preset to start from an example.',wraplength=550)
         self.rule_vars={k:tk.StringVar() for k in ('id','codes','types','failure_chance_percent','output_mode','rolls')}
-        for row,(label,key) in enumerate([('Rule ID / name','id'),('Exact codes (comma-separated)','codes'),('Types / parent types (comma-separated)','types')]):
+        for row,(label,key) in enumerate([('Recipe name','id'),('Base items (codes, comma-separated)','codes'),('Item categories (type codes)','types')]):
             ttk.Label(match,text=label).grid(row=row,column=0,sticky='w',pady=4,padx=(0,14));ttk.Entry(match,textvariable=self.rule_vars[key]).grid(row=row,column=1,sticky='ew',pady=4)
         ttk.Button(match,text='Choose…',command=self.choose_inputs).grid(row=1,column=2,padx=(8,0))
-        ttk.Label(match,text='Codes and types are alternatives. Empty codes/types match every non-quest item.',foreground='#555555').grid(row=3,column=0,columnspan=3,sticky='w',pady=(4,9))
+        named=ttk.Frame(match);named.grid(row=3,column=0,columnspan=3,sticky='ew',pady=(4,9));self.named_summary=tk.StringVar(value='Any named item')
+        ttk.Button(named,text='Specific unique / set items…',command=self.choose_named_inputs).pack(side='left');ttk.Button(named,text='Clear',command=self.clear_named_inputs).pack(side='left',padx=6)
+        ttk.Label(named,textvariable=self.named_summary,wraplength=460).pack(side='left',padx=8)
         ttk.Label(match,text='Qualities (none = any)').grid(row=4,column=0,sticky='nw',pady=4)
         qualities=ttk.Frame(match);qualities.grid(row=4,column=1,columnspan=2,sticky='ew');self.quality_vars={}
         for i,(number,name) in enumerate(core.QUALITIES.items()):
             var=tk.BooleanVar();self.quality_vars[number]=var;ttk.Checkbutton(qualities,text=name,variable=var).grid(row=i//4,column=i%4,sticky='w',padx=(0,12))
         chances=ttk.Frame(match);chances.grid(row=5,column=0,columnspan=3,sticky='ew',pady=(10,0))
         ttk.Label(chances,text='Failure %').pack(side='left');ttk.Spinbox(chances,from_=0,to=100,increment=.01,textvariable=self.rule_vars['failure_chance_percent'],width=7).pack(side='left',padx=(8,18))
-        ttk.Label(chances,text='Output mode').pack(side='left');ttk.Combobox(chances,textvariable=self.rule_vars['output_mode'],values=['independent','weighted'],state='readonly',width=13).pack(side='left',padx=(8,18))
-        ttk.Label(chances,text='Weighted rolls').pack(side='left');ttk.Spinbox(chances,from_=1,to=16,textvariable=self.rule_vars['rolls'],width=4).pack(side='left',padx=8)
-        outputs=ttk.Labelframe(right,text='Possible rewards',padding=12);outputs.grid(row=1,column=0,sticky='nsew');outputs.columnconfigure(0,weight=1);outputs.rowconfigure(1,weight=1)
+        ttk.Label(chances,text='Rewards').pack(side='left');mode=ttk.Combobox(chances,textvariable=self.rule_vars['output_mode'],values=list(REWARD_MODES.values()),state='readonly',width=26);mode.pack(side='left',padx=(8,18));mode.bind('<<ComboboxSelected>>',lambda _:self.reward_mode_changed())
+        self.roll_controls=ttk.Frame(chances);self.roll_controls.pack(side='left');ttk.Label(self.roll_controls,text='Draws').pack(side='left');ttk.Spinbox(self.roll_controls,from_=1,to=16,textvariable=self.rule_vars['rolls'],width=4).pack(side='left',padx=8)
+        self.recipe_enabled=tk.BooleanVar(value=True);ttk.Checkbutton(match,text='Enable this recipe',variable=self.recipe_enabled).grid(row=6,column=0,columnspan=3,sticky='w',pady=(6,0))
+        self.direct_rewards=ttk.Labelframe(right,text='Possible rewards',padding=12);outputs=self.direct_rewards;outputs.grid(row=1,column=0,sticky='nsew');outputs.columnconfigure(0,weight=1);outputs.rowconfigure(1,weight=1)
+        self.grouped_rewards=ttk.Frame(right);self.grouped_rewards.grid(row=1,column=0,sticky='nsew');self.grouped_rewards.columnconfigure(0,weight=1);self.grouped_rewards.rowconfigure(0,weight=1);self.grouped_rewards.grid_remove()
         ttk.Label(outputs,text='Independent: roll every reward chance. Weighted: draw rewards by relative weight.',foreground='#555555').grid(row=0,column=0,sticky='w',pady=(0,8))
         frame,self.output_view=tree(outputs,('Item','Code','Quality','Copies','Chance %','Weight','Level'),(215,60,70,60,70,60,55),8);frame.grid(row=1,column=0,sticky='nsew')
         self.output_view.bind('<Double-1>',lambda _:self.edit_output())
         buttons=ttk.Frame(outputs);buttons.grid(row=2,column=0,sticky='ew',pady=(10,0))
         ttk.Button(buttons,text='Add reward',command=self.add_output).pack(side='left');ttk.Button(buttons,text='Edit',command=self.edit_output).pack(side='left',padx=8);ttk.Button(buttons,text='Remove',command=self.remove_output).pack(side='left')
-        ttk.Button(buttons,text='Apply rule',command=self.apply_rule).pack(side='right')
+        ttk.Button(buttons,text='Apply recipe',command=self.apply_rule).pack(side='right')
         ttk.Label(tab,text='Each item rolls separately. Failure destroys its input and sockets. Rewards stay on Salvage for collection.',foreground='#555555').grid(row=2,column=0,sticky='w',pady=(10,0))
         files=ttk.Frame(tab);files.grid(row=3,column=0,sticky='ew',pady=(8,0))
         ttk.Button(files,text='Export merchant / recipe file…',command=self.export_file).pack(side='left')
         ttk.Button(files,text='Open / edit file…',command=self.open_file).pack(side='left',padx=10)
-        ttk.Button(files,text='Lottery rewards…',command=self.edit_lottery).pack(side='left')
         ttk.Button(files,text='Load preset…',command=self.load_preset).pack(side='left',padx=10)
 
     def edit_lottery(self):
-        import lottery_editor
-        value=self.model['scrap'].get('lottery')
-        if not value:
-            messagebox.showinfo('No lottery loaded','Load a supplied preset first, or continue using the ordered Salvage rules.',parent=self.root);return
-        dialog=lottery_editor.Editor(self.root,value,self.session.catalog);self.wait_window(dialog)
-        if dialog.result is not None:self.model['scrap']['lottery']=dialog.result;self.status.set('Lottery changes staged. Save changes to install them.')
+        # Kept for older callers; all reward editing now stays in Salvage.
+        self.notebook.select(self.scrap_tab)
+
+    def reward_mode_changed(self,load=False):
+        grouped=self.rule_vars['output_mode'].get()==REWARD_MODES['grouped']
+        if self.rule_vars['output_mode'].get()==REWARD_MODES['weighted']:self.roll_controls.pack(side='left')
+        else:self.roll_controls.pack_forget()
+        if self.pooled_editor is not None and not load:
+            try:self.draft_rewards=self.pooled_editor.commit()
+            except ValueError as error:self.rule_vars['output_mode'].set(REWARD_MODES['grouped']);self.error(error);return
+        if grouped:
+            if self.draft_rewards is None:
+                prizes=[]
+                for output in self.draft_outputs or [{'code':next(iter(self.session.catalog)),'quality':2,'quantity_min':1,'quantity_max':1,'weight':1,'item_level':1}]:
+                    prize={k:v for k,v in output.items() if k not in ('chance_percent',)}
+                    prize['name']=output.get('record_key',self.session.catalog[output['code']].name);prizes.append(prize)
+                self.draft_rewards={'enabled':True,'failure_chance_percent':0,'modes':[{'id':'Rewards','weight':1,'count_weights':[1],'pools':[{'id':'Items','weight':1,'groups':[{'id':'Possible items','weight':1,'prizes':prizes}]}]}]}
+            if self.pooled_editor is not None:self.pooled_editor.destroy()
+            import lottery_editor
+            self.pooled_editor=lottery_editor.Form(self.grouped_rewards,self.draft_rewards,self.session.catalog,recipe_controls=False)
+            self.pooled_editor.grid(row=0,column=0,sticky='nsew');self.direct_rewards.grid_remove();self.grouped_rewards.grid()
+        else:
+            if self.pooled_editor is not None:self.pooled_editor.destroy();self.pooled_editor=None
+            self.grouped_rewards.grid_remove();self.direct_rewards.grid()
+
+    def choose_named_inputs(self):
+        if self.selected_rule is None:return
+        if not self.root.curator_named:self.error('Open Creator for the target mod to browse its unique/set items.');return
+        picker=NamedPicker(self.root,self.root.curator_named,True);self.wait_window(picker)
+        if not picker.result:return
+        self.draft_uniques=[n['key'] for n in picker.result if n['quality']==7];self.draft_sets=[n['key'] for n in picker.result if n['quality']==5]
+        self.draft_unique_records=[n['record_id'] for n in picker.result if n['quality']==7];self.draft_set_records=[n['record_id'] for n in picker.result if n['quality']==5]
+        self.rule_vars['codes'].set('');self.rule_vars['types'].set('')
+        for quality,var in self.quality_vars.items():var.set(any(n['quality']==quality for n in picker.result))
+        self.named_summary.set(', '.join(n['name'] for n in picker.result))
+
+    def clear_named_inputs(self):
+        self.draft_uniques=[];self.draft_sets=[];self.draft_unique_records=[];self.draft_set_records=[];self.named_summary.set('Any named item')
 
     def load_preset(self):
         import recipe_file as files,recipe_viewer
@@ -386,7 +471,7 @@ class Editor(ttk.Frame):
         try:
             opened=recipe_viewer.unlock(self.root,Path(path))
             if opened is None:return
-            book,_,_=opened;candidate=core.model_from(book);core.validate(candidate,self.session.catalog)
+            book,_,_=opened;candidate=core.model_from(book);candidate['scrap']=core.unified_salvage(candidate['scrap']);core.validate(candidate,self.session.catalog)
             self.store_rule();self.model=candidate;self.name.set(book['recipe-book']['name']);self.refresh_stock();self.refresh_rules(0 if self.rules else None)
             for key,value in files.features_from(book).items():self.features[key].set(value)
             self.market_catalog=deepcopy(book.get('market-catalog'))
@@ -420,29 +505,43 @@ class Editor(ttk.Frame):
 
     def refresh_rules(self,index=None):
         self.loading_rule=True;self.rule_view.delete(*self.rule_view.get_children())
-        for i,rule in enumerate(self.rules):self.rule_view.insert('','end',iid=str(i),values=(rule['id'],))
+        for i,rule in enumerate(self.rules):self.rule_view.insert('','end',iid=str(i),values=(f"{i+1}. {rule['id']}"+(' (off)' if not rule.get('enabled',True) else ''),))
         if index is not None and 0<=index<len(self.rules):self.rule_view.selection_set(str(index));self.load_rule(index)
         else:
             self.selected_rule=None;self.draft_outputs=[];self.draft_original=None
+            if self.pooled_editor is not None:self.pooled_editor.destroy();self.pooled_editor=None
+            self.match_panel.grid_remove();self.direct_rewards.grid_remove();self.grouped_rewards.grid_remove();self.empty_salvage.grid(row=0,column=0,sticky='nw',padx=12,pady=12)
             for var in self.rule_vars.values():var.set('')
             for var in self.quality_vars.values():var.set(False)
             self.refresh_outputs()
         self.loading_rule=False
 
     def load_rule(self,index):
+        self.empty_salvage.grid_remove();self.match_panel.grid()
         self.selected_rule=index;rule=self.rules[index]
         for key in ('id','codes','types','failure_chance_percent','output_mode','rolls'):
             value=rule.get(key,{'codes':[],'types':[],'failure_chance_percent':0,'output_mode':'independent','rolls':1}.get(key,''))
-            self.rule_vars[key].set(', '.join(value) if isinstance(value,list) else str(value))
+            self.rule_vars[key].set(REWARD_MODES[value] if key=='output_mode' else ', '.join(value) if isinstance(value,list) else str(value))
         for number,var in self.quality_vars.items():var.set(number in rule.get('qualities',[]))
-        self.draft_outputs=deepcopy(rule['outputs']);self.refresh_outputs();self.draft_original=self.rule_form()
+        self.recipe_enabled.set(rule.get('enabled',True));self.draft_uniques=list(rule.get('uniques',[]));self.draft_sets=list(rule.get('sets',[]))
+        self.draft_unique_records=list(rule.get('unique_records',[]));self.draft_set_records=list(rule.get('set_records',[]))
+        self.named_summary.set(', '.join(self.draft_uniques+self.draft_sets) or 'Any named item')
+        self.draft_outputs=deepcopy(rule.get('outputs',[]));self.draft_rewards=deepcopy(rule.get('rewards'));self.refresh_outputs();self.reward_mode_changed(load=True);self.draft_original=self.rule_form()
 
     def rule_form(self):
-        return {'id':self.rule_vars['id'].get().strip(),'codes':[s.strip() for s in self.rule_vars['codes'].get().split(',') if s.strip()],
+        mode=next((key for key,value in REWARD_MODES.items() if value==self.rule_vars['output_mode'].get()),'independent')
+        result={'id':self.rule_vars['id'].get().strip(),'enabled':self.recipe_enabled.get(),'codes':[s.strip() for s in self.rule_vars['codes'].get().split(',') if s.strip()],
               'types':[s.strip() for s in self.rule_vars['types'].get().split(',') if s.strip()],
               'qualities':[n for n,var in self.quality_vars.items() if var.get()],
               'failure_chance_percent':float(self.rule_vars['failure_chance_percent'].get()),
-              'output_mode':self.rule_vars['output_mode'].get(),'rolls':int(self.rule_vars['rolls'].get()),'outputs':deepcopy(self.draft_outputs)}
+              'output_mode':mode,'rolls':int(self.rule_vars['rolls'].get())}
+        if self.draft_uniques:result['uniques']=list(self.draft_uniques)
+        if self.draft_sets:result['sets']=list(self.draft_sets)
+        if self.draft_unique_records:result['unique_records']=list(self.draft_unique_records)
+        if self.draft_set_records:result['set_records']=list(self.draft_set_records)
+        if mode=='grouped':result['rewards']=self.pooled_editor.commit()
+        else:result['outputs']=deepcopy(self.draft_outputs)
+        return result
 
     def store_rule(self):
         self.model['scrap']['enabled']=self.scrap_enabled.get()
@@ -464,7 +563,7 @@ class Editor(ttk.Frame):
             if self.selected_rule is not None:self.rule_view.selection_set(str(self.selected_rule))
 
     def apply_rule(self):
-        try:self.store_rule();self.refresh_rules(self.selected_rule);self.status.set('Rule applied to the draft. Save changes to update the mod.')
+        try:self.store_rule();self.refresh_rules(self.selected_rule);self.status.set('Recipe applied to the draft. Save changes to update the mod.')
         except ValueError as error:self.error(error)
 
     def add_rule(self):
@@ -472,8 +571,17 @@ class Editor(ttk.Frame):
         except ValueError as error:self.error(error);return
         ids={r['id'] for r in self.rules};number=1
         while f'rule-{number}' in ids:number+=1
-        self.rules.append({'id':f'rule-{number}','types':['weap','armo'],'failure_chance_percent':0,'output_mode':'independent','rolls':1,'outputs':[{'code':'r01','quality':2,'quantity_min':1,'quantity_max':1,'chance_percent':100,'weight':1,'item_level':1}]})
-        self.refresh_rules(len(self.rules)-1)
+        index=self.selected_rule if self.selected_rule is not None else len(self.rules)
+        self.rules.insert(index,{'id':f'rule-{number}','failure_chance_percent':0,'output_mode':'independent','rolls':1,'outputs':[{'code':'r01' if 'r01' in self.session.catalog else next(iter(self.session.catalog)),'quality':2,'quantity_min':1,'quantity_max':1,'chance_percent':100,'weight':1,'item_level':1}]})
+        self.refresh_rules(index)
+
+    def copy_rule(self):
+        try:self.store_rule()
+        except ValueError as error:self.error(error);return
+        if self.selected_rule is None:return
+        copy=deepcopy(self.rules[self.selected_rule]);names={r['id'] for r in self.rules};number=1
+        while f'Copied recipe {number}' in names:number+=1
+        copy['id']=f'Copied recipe {number}';index=self.selected_rule+1;self.rules.insert(index,copy);self.refresh_rules(index)
 
     def remove_rule(self):
         if self.selected_rule is not None:
@@ -495,7 +603,7 @@ class Editor(ttk.Frame):
         self.output_view.delete(*self.output_view.get_children())
         for i,row in enumerate(self.draft_outputs):
             item=self.session.catalog.get(row['code']);lo=row.get('quantity_min',1);hi=row.get('quantity_max',lo)
-            self.output_view.insert('','end',iid=str(i),values=(item.name if item else '?',row['code'],core.QUALITIES[row.get('quality',2)],str(lo) if lo==hi else f'{lo}–{hi}',row.get('chance_percent',100),row.get('weight',1),row.get('item_level',1)))
+            self.output_view.insert('','end',iid=str(i),values=(reward_name(self.root,row,self.session.catalog) if item else '?',row['code'],core.QUALITIES[row.get('quality',2)],str(lo) if lo==hi else f'{lo}–{hi}',row.get('chance_percent',100),row.get('weight',1),row.get('item_level',1)))
 
     def add_output(self):
         if self.selected_rule is None:return
@@ -524,7 +632,9 @@ class Editor(ttk.Frame):
         except (ValueError,OSError,RuntimeError) as error:self.error(error);return False
 
     def close(self):
-        try:self.store_rule();changed=self.model!=self.session.model or self.name.get()!=self.session.name or bool(getattr(self.session,'appearance_plan',{}))
+        try:
+            self.store_rule();baseline=deepcopy(self.session.model);baseline['scrap']=core.unified_salvage(baseline['scrap'])
+            changed=self.model!=baseline or self.name.get()!=self.session.name or bool(getattr(self.session,'appearance_plan',{}))
         except ValueError:changed=True
         if changed:
             answer=messagebox.askyesnocancel('Unsaved changes','Save changes before closing?',parent=self.root)
@@ -543,7 +653,7 @@ def main():
     parser=argparse.ArgumentParser(description='Edit The Curator stock and Salvage rules.');parser.add_argument('--mod',type=Path);args=parser.parse_args()
     try:ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
     except (AttributeError,OSError):pass
-    root=tk.Tk();root.title('Custom Town Merchant/Salvager — Creator');root.geometry('1330x850');root.minsize(1120,750)
+    root=tk.Tk();root.title('The Curator — Creator');root.geometry('1400x940');root.minsize(1200,850)
     style=ttk.Style(root)
     if 'vista' in style.theme_names():style.theme_use('vista')
     root.option_add('*Font',('Segoe UI',10));style.configure('Treeview',rowheight=27)

@@ -6,14 +6,16 @@
 |---|---|
 | Plugin name | Custom Town Merchant/Salvager (The Curator) |
 | Plugin ID | madmike-town-vendor |
-| Release version | 1.0.0 |
+| Release version | 1.1.0 |
 | Inventory updated | 2026-12-17 |
-| Source revision | v1.0.0 release source |
+| Source revision | v1.1.0; exact commit recorded in release-manifest.json |
 | D2R build(s) audited | 3.4.95032 / D2RLoader 1.4.1 host |
 | D2RLoader SDK / Plugin ABI | 0.5.0 / 5 |
 | Audit status | Partial |
 
 ## Scope and method
+
+Version 1.1.0 adds no native hooks or byte witnesses. Automatic setup uses file/resource/cryptography APIs and the shared `Local\D2RLoader.ModFirstRunInstall.v1` mutex, before gameplay hooks; this is installer synchronization rather than an input/message interception site. Setup preserves mod inputs, backs up changed files and commits its explicit completion token last. Unified Salvage matching and reward selection use the existing item services and transaction routes. Their native targets and guards are unchanged from 1.0.0. The release manifest records automated checks and the exact user-reported gameplay qualification; source review alone does not establish gameplay compatibility with an arbitrary mod.
 
 Reviewed src/plugin.cpp, native_profile.h, native_purchase.h, purchase_bridge.asm, scrap_runtime.h, scrap_cursor.h, scrap_input.h, market_input.h and market_keys.h against the Release mutation plan. All production sites and expected-byte witnesses are retained from the qualified implementation. Removed the development-only vendor-session interception at RVA 0x502F60 and price interception at RVA 0x36F0C0. Those functions are not intercepted by this release. Stable site IDs H-09/H-12 are intentionally absent.
 

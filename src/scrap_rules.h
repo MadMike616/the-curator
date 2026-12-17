@@ -10,15 +10,20 @@ namespace TownVendor::Scrap {
 struct Output {
     std::uint32_t code{};
     unsigned quality{2},minimum{1},maximum{1},chance{10000},weight{1},level{1};
+    unsigned record{RandomRecord},nativeRecord{RandomRecord};std::string key;
 };
 struct Rule {
     std::string id;
     std::vector<std::uint32_t> codes;
     std::vector<std::string> types;
     std::vector<unsigned> qualities;
+    std::vector<std::string> uniques,sets;
+    std::vector<unsigned> uniqueRecords,setRecords;
+    struct Named {unsigned quality{},record{};std::uint32_t code{};};std::vector<Named> named;
     unsigned failure{},rolls{1};
-    bool weighted{},lottery{};
+    bool enabled{true},weighted{},lottery{};
     std::vector<Output> outputs;
+    Lottery rewards;
 };
 struct Settings {bool enabled{};std::vector<Rule> rules;Lottery lottery;};
 struct ItemDefinition {std::unordered_set<std::string> types;bool quest{};unsigned width{1},height{1};bool equipment{},normalOnly{},magicOnly{},rare{true};};
@@ -61,11 +66,22 @@ inline bool Parse(std::string_view text,Settings& result,std::string& error) {
             for(const auto& entry:*rules) {
                 const auto* row=entry.as_table();if(!row)throw std::runtime_error("Each scrap rule must be a table.");
                 for(const auto& [key,value]:*row) { (void)value;
-                    if(key!="id"&&key!="codes"&&key!="types"&&key!="qualities"&&key!="failure_chance_percent"&&key!="output_mode"&&key!="rolls"&&key!="outputs")
+                    if(key!="id"&&key!="enabled"&&key!="codes"&&key!="types"&&key!="qualities"&&key!="uniques"&&key!="sets"&&key!="unique_records"&&key!="set_records"&&key!="failure_chance_percent"&&key!="output_mode"&&key!="rolls"&&key!="outputs"&&key!="rewards")
                         throw std::runtime_error("Unknown scrap rule field: "+std::string(key.str()));
                 }
                 Rule rule;rule.id=(*row)["id"].value_or(std::string{});
                 if(rule.id.empty()||rule.id.size()>64||!ids.insert(rule.id).second)throw std::runtime_error("Scrap rule IDs must be unique nonempty strings (maximum 64 bytes).");
+                if(const auto enabled=(*row)["enabled"];enabled){if(!enabled.is_boolean())throw std::runtime_error("Recipe enabled must be boolean.");rule.enabled=*enabled.value<bool>();}
+                for(const char* key:{"uniques","sets"})if(const auto namedList=(*row)[key];namedList){
+                    const auto* values=namedList.as_array();if(!values||values->size()>256)throw std::runtime_error("Invalid named salvage input list.");
+                    for(const auto& item:*values){const auto name=item.value<std::string>();if(!name||name->empty()||name->size()>256)throw std::runtime_error("Invalid named salvage input.");
+                        (std::string_view(key)=="uniques"?rule.uniques:rule.sets).push_back(*name);}
+                }
+                for(unsigned kind=0;kind<2;++kind)if(const auto variants=(*row)[kind?"unique_records":"set_records"];variants){
+                    const auto* values=variants.as_array();const auto& names=kind?rule.uniques:rule.sets;
+                    if(!values||values->size()!=names.size())throw std::runtime_error("Named variant IDs must match their selected names.");
+                    for(const auto& item:*values){const auto id=item.value<std::int64_t>();if(!item.is_integer()||!id||*id<0||*id>100000)throw std::runtime_error("Invalid named input variant.");(kind?rule.uniqueRecords:rule.setRecords).push_back(static_cast<unsigned>(*id));}
+                }
                 for(const char* key:{"codes","types"})if(const auto values=(*row)[key];values) {
                     const auto* array=values.as_array();if(!array||array->size()>256)throw std::runtime_error("Scrap codes/types must be arrays of at most 256 strings.");
                     for(const auto& v:*array) {
@@ -85,14 +101,20 @@ inline bool Parse(std::string_view text,Settings& result,std::string& error) {
                 const auto modeNode=(*row)["output_mode"];
                 if(modeNode&&!modeNode.is_string())throw std::runtime_error("Scrap output_mode must be a string.");
                 const auto mode=modeNode.value_or(std::string("independent"));
-                if(mode!="independent"&&mode!="weighted")throw std::runtime_error("Scrap output_mode must be independent or weighted.");
+                if(mode!="independent"&&mode!="weighted"&&mode!="grouped")throw std::runtime_error("Unsupported salvage reward selection.");
                 rule.weighted=mode=="weighted";rule.rolls=integer(*row,"rolls",1,1,16);
+                if(mode=="grouped"){
+                    rule.rewards=ParseLottery((*row)["rewards"]);
+                    if(!rule.rewards.enabled||rule.rewards.failure||(*row)["outputs"])throw std::runtime_error("Grouped rewards must be enabled, use the recipe failure chance and have no direct outputs.");
+                    parsed.rules.push_back(std::move(rule));continue;
+                }
+                if((*row)["rewards"])throw std::runtime_error("Grouped rewards require grouped selection.");
                 const auto* outputs=(*row)["outputs"].as_array();
                 if(!outputs||outputs->empty()||outputs->size()>32)throw std::runtime_error("A scrap rule needs 1..32 outputs.");
                 for(const auto& o:*outputs) {
                     const auto* table=o.as_table();if(!table)throw std::runtime_error("A scrap output must be a table.");
                     for(const auto& [key,value]:*table) { (void)value;
-                        if(key!="code"&&key!="quality"&&key!="quantity_min"&&key!="quantity_max"&&key!="chance_percent"&&key!="weight"&&key!="item_level")
+                        if(key!="code"&&key!="quality"&&key!="quantity_min"&&key!="quantity_max"&&key!="chance_percent"&&key!="weight"&&key!="item_level"&&key!="record_id"&&key!="record_key")
                             throw std::runtime_error("Unknown scrap output field: "+std::string(key.str()));
                     }
                     Output output;const auto code=(*table)["code"].value<std::string>();
@@ -101,7 +123,12 @@ inline bool Parse(std::string_view text,Settings& result,std::string& error) {
                     if(output.quality==8)throw std::runtime_error("Crafted rewards require a crafting recipe; direct item creation cannot provide its fixed properties.");
                     output.maximum=integer(*table,"quantity_max",output.minimum,output.minimum,64);
                     output.chance=chance(*table,"chance_percent",10000);output.weight=integer(*table,"weight",1,1,1000000);
-                    output.level=integer(*table,"item_level",1,1,99);rule.outputs.push_back(output);
+                    output.level=integer(*table,"item_level",1,1,99);
+                    if((*table)["record_id"]||(*table)["record_key"]){
+                        output.record=integer(*table,"record_id",RandomRecord,0,100000);output.key=(*table)["record_key"].value_or(std::string{});
+                        if((output.quality!=5&&output.quality!=7)||output.record==RandomRecord||output.key.empty()||output.key.size()>256)throw std::runtime_error("Choose a complete exact unique/set reward identity.");
+                    }
+                    rule.outputs.push_back(output);
                 }
                 unsigned maximum=0;
                 if(rule.weighted)for(const auto& o:rule.outputs)maximum=std::max(maximum,o.maximum*rule.rolls);
@@ -162,11 +189,10 @@ inline bool ReadDefinitions(const std::filesystem::path& package,Definitions& re
         result=std::move(items);error.clear();return true;
     } catch(const std::exception& e) {error=e.what();return false;}
 }
-inline bool ValidateLottery(const std::filesystem::path& package,Lottery& lottery,const Definitions& definitions,std::string& error) {
-    if(!lottery.enabled)return true;
-    try {
-        struct Record {std::string key;std::uint32_t code{};unsigned native{};};
-        std::array<std::unordered_map<unsigned,Record>,2> records;
+struct NamedRecord {std::string key;std::uint32_t code{};unsigned native{};};
+using NamedRecords=std::array<std::unordered_map<unsigned,NamedRecord>,2>;
+inline NamedRecords ReadNamedRecords(const std::filesystem::path& package) {
+        NamedRecords records;
         for(unsigned kind=0;kind<2;++kind) {
             std::ifstream input(package/"data/global/excel"/(kind?"uniqueitems.txt":"setitems.txt"),std::ios::binary);std::string line;
             if(!std::getline(input,line))throw std::runtime_error("Missing unique/set table for lottery validation.");
@@ -188,9 +214,15 @@ inline bool ValidateLottery(const std::filesystem::path& package,Lottery& lotter
                 int number=-1;std::uint32_t packed{};
                 if(!Number(values[id],number)||number<0||!PackItemCode(values[code],packed))continue;
                 if(values[spawn]!="1"||values[disabled]=="1")continue;
-                if(!records[kind].emplace(static_cast<unsigned>(number),Record{values[key],packed,compiled}).second)throw std::runtime_error("Duplicate unique/set record ID.");
+                if(!records[kind].emplace(static_cast<unsigned>(number),NamedRecord{values[key],packed,compiled}).second)throw std::runtime_error("Duplicate unique/set record ID.");
             }
         }
+        return records;
+}
+inline bool ValidateLottery(const std::filesystem::path& package,Lottery& lottery,const Definitions& definitions,std::string& error,const NamedRecords* shared=nullptr) {
+    if(!lottery.enabled)return true;
+    try {
+        const auto local=shared?NamedRecords{}:ReadNamedRecords(package);const auto& records=shared?*shared:local;
         for(auto& mode:lottery.modes)for(auto& pool:mode.pools)for(auto& group:pool.groups)for(auto& prize:group.prizes) {
             prize.nativeRecord=RandomRecord;
             if(!definitions.contains(prize.code))throw std::runtime_error("Lottery item code is missing from this mod.");
@@ -205,10 +237,39 @@ inline bool ValidateLottery(const std::filesystem::path& package,Lottery& lotter
         return true;
     }catch(const std::exception& e){error=e.what();return false;}
 }
-inline const Rule* Match(const Settings& settings,const Definitions& definitions,std::uint32_t code,unsigned quality) {
+inline bool ValidateRecipes(const std::filesystem::path& package,Settings& settings,const Definitions& definitions,std::string& error) {
+    try {
+        const bool needed=settings.lottery.enabled||std::any_of(settings.rules.begin(),settings.rules.end(),[](const auto& rule){return rule.rewards.enabled||!rule.uniques.empty()||!rule.sets.empty()||std::any_of(rule.outputs.begin(),rule.outputs.end(),[](const auto& o){return o.record!=RandomRecord;});});
+        if(!needed)return true;
+        const auto records=ReadNamedRecords(package);
+        if(!ValidateLottery(package,settings.lottery,definitions,error,&records))return false;
+        for(auto& rule:settings.rules) {
+            if(!ValidateLottery(package,rule.rewards,definitions,error,&records))return false;
+            rule.named.clear();
+            for(unsigned kind=0;kind<2;++kind){const auto& names=kind?rule.uniques:rule.sets;const auto& variants=kind?rule.uniqueRecords:rule.setRecords;
+                for(std::size_t n=0;n<names.size();++n){const auto& key=names[n];bool matched=false;
+                    for(const auto& [id,record]:records[kind])if(record.key==key&&(variants.empty()||variants[n]==id)){
+                        if(!definitions.contains(record.code))throw std::runtime_error("Named salvage input base is missing: "+key);
+                        rule.named.push_back({kind?7u:5u,record.native,record.code});matched=true;
+                    }
+                    if(!matched)throw std::runtime_error("Named salvage input does not match this mod: "+key);
+                }
+            }
+            for(auto& output:rule.outputs)if(output.record!=RandomRecord) {
+                const auto& table=records[output.quality==7?1:0];const auto found=table.find(output.record);
+                if(found==table.end()||found->second.key!=output.key||found->second.code!=output.code)throw std::runtime_error("Named salvage reward does not match this mod: "+output.key);
+                output.nativeRecord=found->second.native;
+            }
+        }
+        return true;
+    }catch(const std::exception& e){error=e.what();return false;}
+}
+inline const Rule* Match(const Settings& settings,const Definitions& definitions,std::uint32_t code,unsigned quality,unsigned record=RandomRecord) {
     const auto item=definitions.find(code);if(item==definitions.end()||item->second.quest)return nullptr;
     for(const auto& rule:settings.rules) {
+        if(!rule.enabled)continue;
         if(!rule.qualities.empty()&&std::find(rule.qualities.begin(),rule.qualities.end(),quality)==rule.qualities.end())continue;
+        if((!rule.uniques.empty()||!rule.sets.empty())&&std::none_of(rule.named.begin(),rule.named.end(),[&](const auto& n){return n.quality==quality&&n.record==record&&n.code==code;}))continue;
         bool matches=rule.codes.empty()&&rule.types.empty();
         matches=matches||std::find(rule.codes.begin(),rule.codes.end(),code)!=rule.codes.end();
         for(const auto& type:rule.types)matches=matches||item->second.types.contains(type);
@@ -221,7 +282,7 @@ template<class Draw> RollResult Roll(const Rule& rule,Draw&& draw) {
     result.failed=draw(10000)<rule.failure;if(result.failed)return result;
     auto add=[&](const Output& output) {
         const auto count=output.minimum+static_cast<unsigned>(draw(output.maximum-output.minimum+1));
-        for(unsigned i=0;i<count;++i)result.rewards.push_back({output.code,output.quality,output.level});
+        for(unsigned i=0;i<count;++i)result.rewards.push_back({output.code,output.quality,output.level,output.nativeRecord});
     };
     if(rule.weighted) {
         unsigned total=0;for(const auto& output:rule.outputs)total+=output.weight;
@@ -231,5 +292,10 @@ template<class Draw> RollResult Roll(const Rule& rule,Draw&& draw) {
         }
     } else for(const auto& output:rule.outputs)if(draw(10000)<output.chance)add(output);
     return result;
+}
+template<class Draw> RollResult RollRecipe(const Rule& rule,Draw&& draw) {
+    if(!rule.rewards.enabled)return Roll(rule,std::forward<Draw>(draw));
+    if(draw(10000)<rule.failure){RollResult result;result.failed=true;return result;}
+    return RollLottery(rule.rewards,std::forward<Draw>(draw));
 }
 }

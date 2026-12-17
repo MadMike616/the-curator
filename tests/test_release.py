@@ -50,14 +50,15 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(draft['scrap'],self.book['scrap']);self.assertFalse(draft['features']['shop'])
         self.assertEqual(draft['recipe-catalog'],self.book['recipe-catalog'])
     def test_lottery_is_valid_and_uses_available_items(self):
-        value=self.book['scrap']['lottery'];lottery.validate(value,self.items)
+        self.assertNotIn('lottery',self.book['scrap'])
+        rule=self.book['scrap']['rules'][-1];value=deepcopy(rule['rewards']);value['failure_chance_percent']=rule['failure_chance_percent'];lottery.validate(value,self.items)
         self.assertEqual(value['failure_chance_percent'],30)
         self.assertEqual([m['weight'] for m in value['modes']],[1,1])
         self.assertEqual(value['modes'][0]['count_weights'],[70,25,5])
         outcomes=lottery.outcomes(value);self.assertEqual(len(outcomes),608)
         for row in outcomes:self.assertIn(row['prize']['code'],self.items);self.assertGreater(row['per_draw'],0)
     def test_unsafe_lottery_quantity_and_weight_rejected(self):
-        value=deepcopy(self.book['scrap']['lottery']);value['modes'][0]['weight']=0
+        value=deepcopy(self.book['scrap']['rules'][-1]['rewards']);value['modes'][0]['weight']=0
         with self.assertRaises(ValueError):lottery.validate(value,self.items)
     def test_settings_bounds(self):
         for key,value in [('listings',0),('refresh_seconds',1),('maximum_lifetime_seconds',60),('enabled',1)]:

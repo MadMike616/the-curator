@@ -8,52 +8,118 @@ The Curator is an independent NPC beside each town stash. Its `.curator` file se
 
 ## 2. Install into a mod
 
-### Requirements and backup
+### Before choosing an installation method
 
 Use the complete Windows x64 runtime ZIP and a loader providing SDK 0.5.0 / ABI 5 services. The currently audited native build is D2R 3.4.95032 / D2RLoader 1.4.1. Required bytes, row sizes, revisions, pointers and service fields are checked; a different executable may fail those checks.
 
 **If you use Market and Grail On together, install [MadMike's Grail On fork, version 1.0.1 or newer](https://github.com/MadMike616/D2R-Tools/tree/main/plugins/grail-on).** That fork verifies ownership before Grail cleanup or item transfers, preserving Market stock and escrow on their separate pages. Older builds can mistake another plugin's items for Grail items. Replace your existing Grail On DLL while the game and loader are closed; keep only one active copy and follow the fork's installation/build instructions. Market itself does not require Grail On.
 
-Close the game and D2RLoader. Back up the mod, character saves and shared stash before changing its save format or adding inventory-page plugins. Enable D2RLoader's **extended save format** in this mod's loader configuration before using saved Salvage or Market escrow. This is a loader setting, not a `.curator` option. Removing this DLL does not convert an extended character save back to vanilla format. Use matching save backups when reverting.
+Choose **Method A** when adding Curator to your own existing mod. Choose **Method B** when you are a mod creator preparing a complete download for other players. If a mod already includes Curator, follow that mod's instructions; do not install a second copy.
 
-Extract the runtime ZIP into `mods/<YourMod>/`, preserving its paths:
+The runtime ZIP is the download for playing. The separate Creator ZIP is an optional editor for authors. The source ZIP is for building/development. Ordinary installation does not require programming, Python, PowerShell or an installer EXE.
+
+### Method A: add Curator to your own mod
+
+These steps use `MyMod` as an example. Replace it with your mod's actual name.
+
+1. **Close the game and D2RLoader.** Make backup copies of your mod folder, character saves and shared stash. Keep those copies somewhere outside the folders you are about to change.
+2. **Find your mod folder in File Explorer.** It is normally `Diablo II Resurrected/mods/MyMod/`. Inside it, `MyMod.mpq` must be a folder containing `data`, rather than a packed MPQ archive. A loose `data` folder directly inside the mod root is also supported. Ask the mod author if your download only provides a packed archive.
+3. **Download and extract the runtime ZIP into the mod folder.** Right-click the ZIP, choose **Extract All**, then copy its `d2rloader` folder into `mods/MyMod/`. Allow the folders to merge. Check that the DLL is at `MyMod/d2rloader/plugins/d2rl-town-vendor.dll`; avoid an extra nested ZIP-name folder. When updating, replace only this plugin's files. Keep only one Curator DLL; an older prototype uses the same plugin ID.
+4. **Supply any missing original game files.** Use Ladik's Casc Viewer and the [file list below](#original-game-files-for-method-a-step-4). Extract into `MyMod/d2rloader/plugins/basefiles-and-backups/basefiles/`, keeping the `data` folder structure. Do not copy vanilla files over the mod's active `data` folder. Existing loose mod files take priority. If the mod has custom compiled item, NPC or preset tables but no matching TXT sources, obtain those sources from its author; the installer refuses to replace unknown custom definitions with vanilla ones.
+5. **Enable extended saves for Salvage and Market.** With the game and loader closed, open `MyMod/d2rloader/config/d2rloader.toml` in Notepad. Find the existing `[d2rcore.save_format]` section and set its `mode` to `"extended"`, as shown below. Leave other settings unchanged and save. If the file does not exist yet, launch D2RLoader with that mod once, close it, then edit the generated file. If I Hate TOMLs manages this configuration, make the same change in its saved copy under the game's `d2rloader/I Hate TOMLs/MyMod/` folder. Extended saves require D2RLoader afterward; removing Curator does not convert them back. Use your earlier save backups when reverting.
+6. **Check Grail On if you use it.** Combining Market with Grail On requires MadMike's fixed fork linked above, version 1.0.1 or newer. Replace the old Grail DLL while the game and loader are closed; keep only one active copy. You can use Market without Grail On.
+7. **Launch this mod through D2RLoader.** The Curator DLL installs its data and creates the default active `.curator` file automatically if one is missing. When the setup-complete dialog appears, close D2RLoader completely and launch the same mod again before playing. If setup reports a missing file or conflict instead, read the loader log, supply the reported input or ask the mod author, then retry. Do not create a completion marker yourself.
+8. **Visit the stash in town.** The Curator should be nearby with Salvage and Market. Shop/Trade is disabled in the default file. Try a disposable Salvage input and an inexpensive Market transaction, then Save and Exit and reload to check persistence. See [the verification checklist](#verify-in-game).
+
+The save-format section should read:
+
+```toml
+[d2rcore.save_format]
+mode = "extended"
+```
+
+#### The default `.curator` is created automatically
+
+You do **not** need to download, rename or copy an example `.curator` to complete Method A. During successful first-run setup, the DLL writes its embedded premade example to:
+
+```text
+MyMod/d2rloader/config/custom-town-merchant-salvager/shop-and-salvage.curator
+```
+
+This is the active file that determines the services, recipes and Market catalog. It contains:
+
+- **Salvage enabled:** a populated **Unique and set items** recipe with the example reward groups and probabilities. The example has a 30% failure chance; successful rolls select from rune and other-reward groups. Recipes are checked from top to bottom and the first enabled match wins. [Section 3](#3-the-premade-example) describes the supplied odds.
+- **Market enabled:** the premade base-game item catalog, currencies, price bands, valuation rules and Market settings. The Market selects eligible offers and determines asking prices from these definitions. The pricing database was used to build this catalog; players do not need to install or run the database. The game does not fetch live prices from websites.
+- **Shop disabled:** no Shop section, stock or Trade tabs. A mod creator can enable Shop later and add mod-specific stock.
+
+An existing active `.curator` is preserved byte for byte. If the mod author already supplied one, its definitions are used instead of the default. Custom items and changed named-item/affix tables are not automatically given prices: the author must provide a matching catalog. Creator is only needed when you want to change the supplied definitions.
+
+#### Original game files for Method A, step 4
+
+Open your installed game in **Ladik's Casc Viewer** and extract the following files. The list covers the default Salvage and Market setup. Preserve their paths inside the base-file folder:
+
+| Folder in the game archive | Files to extract |
+|---|---|
+| `data/global/excel/` | `monstats.txt`, `monstats2.txt`, `npc.txt`, `monpreset.txt`, `objpreset.txt`, `weapons.txt`, `armor.txt`, `misc.txt`, `itemtypes.txt`, `uniqueitems.txt`, `setitems.txt`, `magicprefix.txt`, `magicsuffix.txt`, `itemstatcost.txt`, `properties.txt`, `qualityitems.txt`, `gems.txt`, `runes.txt` |
+| `data/hd/character/` | `monsters.json` |
+| `data/hd/items/` | `items.json` |
+| `data/local/lng/strings/` | All `.json` files in this folder |
+| `data/global/tiles/act1/town/` | `townn1.ds1`, `towne1.ds1`, `towns1.ds1`, `townw1.ds1` |
+| `data/global/tiles/act2/town/` | `lutn.ds1`, `lutw.ds1` |
+| `data/global/tiles/act3/docktown/` | `docktown3.ds1` |
+| `data/global/tiles/act4/fort/` | `fortress.ds1` |
+| `data/global/tiles/expansion/town/` | `townwest.ds1` |
+
+For example, the extracted `monstats.txt` should be here:
+
+```text
+MyMod/d2rloader/plugins/basefiles-and-backups/basefiles/data/global/excel/monstats.txt
+```
+
+The DLL copies missing runtime item inputs from this folder without replacing existing mod versions. A Shop-only custom file does not need the full Market item-input set. The originals must come from the installed game: the plugin download does not contain a raw extraction, and SDK 0.5.0 has no supported archive-file reader for retrieving it automatically.
+
+### Method B: distribute a ready-to-play mod
+
+Here the **mod creator performs the extraction and setup**. Players receive the prepared result and should not need Casc Viewer, Creator, Python or PowerShell.
+
+1. **Make a separate working copy of your mod.** Use this copy for integration and keep your usual development copy and saves backed up.
+2. **Complete Method A in that copy.** Let setup finish, restart D2RLoader and verify that Curator works. The DLL creates the default `.curator` automatically. If you already have a validated custom file, place it at the active path before first launch; setup preserves it.
+3. **Close the game and loader. Install the optional Creator ZIP if you want custom content.** Extract it into the same mod root. Open `d2rloader/tools/town-vendor/Merchant Creator.exe` and select the mod root if prompted. Keep the sibling `_internal` folder with the EXE.
+4. **Choose Shop, Salvage and Market independently.** Add your mod-specific Shop stock if wanted. Put specific Salvage recipes above general categories using Move up/down. Configure Market settings and import a catalog built for your mod if its item definitions differ from the premade catalog. [Section 8](#8-pricing-database-and-custom-catalogs) covers that authoring work; the player does not perform it.
+5. **Save your active `.curator` without password protection.** The file must be at `d2rloader/config/custom-town-merchant-salvager/shop-and-salvage.curator`. An unprotected file works on every player's Windows account. Do not distribute your account-bound `.key` cache. Creator is optional for players using this supplied file.
+6. **Test your final content through D2RLoader.** Check all towns, enabled services, ordinary vendor behavior, configured stock and recipe ordering. Test a low-value Market listing, cancellation/return and collection. Save and Exit, reload, and confirm items and payments persist correctly. Include the fixed Grail On fork if your mod combines Grail On and Market.
+7. **Create a clean player-package folder.** Copy the prepared mod data, the Curator runtime files/documentation/licenses, your active `.curator`, and your mod's required portable loader settings into it. Preserve all runtime item TXT/art inputs prepared by setup; the plugin still reads them during play. Include the genuine `d2rloader/config/madmike-town-vendor-install.toml` marker generated by successful setup **with the exact prepared mod data**. This marks an already integrated installation so each player does not run setup again. Never invent the marker or use it to bypass unfinished setup. Generic plugin ZIPs and configuration examples must not contain a completed marker.
+8. **Remove personal and development data from the player-package copy.** Leave out character saves, shared stashes, `market-state/`, local `.key` files, backup folders and the raw `basefiles/` extraction. Keep the installed Curator appearance and merged mod data. Creator can remain a separate optional download. Preserve the MIT and third-party notices; MadMike credit is appreciated under the optional README credit note.
+9. **Test the actual ZIP as a fresh player installation.** Extract it to a clean mod folder and launch it through D2RLoader without your personal backups, keys or base-file extraction. Use a fresh test character. Verify the Curator and your supplied content, then Save and Exit and reload. The prepared package should not ask the player to extract files or run first-time setup. If it does, fix the package and repeat this check before distributing it.
+
+Your player-facing instructions can then be: **install the required D2RLoader version, extract the mod into `mods`, select the mod in D2RLoader, and play**. Tell players that its Salvage/Market persistence uses extended saves. Keep existing players' saves and Market state when distributing updates; a fresh-download cleanup list is not an instruction to delete their data.
+
+### Installed file locations
+
+Paths below are relative to the selected mod root:
 
 | Location relative to mod root | Purpose |
 |---|---|
 | `d2rloader/plugins/d2rl-town-vendor.dll` | Release plugin |
 | `d2rloader/plugins/madmike-town-vendor/` | Guide, notices and examples |
-| `d2rloader/tools/town-vendor/Merchant Creator.exe` | Creator and data installer; keep its sibling `_internal` folder |
+| `d2rloader/tools/town-vendor/Merchant Creator.exe` | Optional authoring tool from the separate Creator ZIP; keep its sibling `_internal` folder |
 | `d2rloader/config/madmike-town-vendor.toml` | Loader metadata and legacy settings; generated when needed |
 | `d2rloader/config/custom-town-merchant-salvager/shop-and-salvage.curator` | The single active service-definition file |
 | `d2rloader/config/custom-town-merchant-salvager/market-state/` | Runtime ledgers, transactions and sale notices; preserve with saves |
 
-Do not install both an older prototype DLL and `d2rl-town-vendor.dll`; they use the same plugin ID. Back up and remove only the older copy of this plugin.
+### What automatic setup changes
 
-### Extract base inputs
+First-run setup prepares files before gameplay hooks are installed. Its restart request ensures that town data, compiled tables, localization and appearance are loaded together.
 
-Use **Ladik's Casc Viewer** to extract these paths from your legally installed game into a base-file folder. Keep `data/...` relative paths intact. Recommended folder: `mods/<YourMod>/d2rloader/plugins/basefiles-and-backups/basefiles/`.
-
-- `data/global/excel/monstats.txt`, `monstats2.txt`, `npc.txt`, `monpreset.txt`, `objpreset.txt`.
-- `data/hd/character/monsters.json` and `data/local/lng/strings/*.json`.
-- Nine town presets under `data/global/tiles/`: `act1/town/{townn1,towne1,towns1,townw1}.ds1`, `act2/town/{lutn,lutw}.ds1`, `act3/docktown/docktown3.ds1`, `act4/fort/fortress.ds1` and `expansion/town/townwest.ds1`.
-
-Existing loose mod files take priority over extracted originals. Keep the mod's item tables and localization available for Creator/runtime validation. Creator reads `weapons.txt`, `armor.txt`, `misc.txt`, `itemtypes.txt` and localized names. Market additionally reads active affix, property, stat, unique/set, runeword, quality and item-art definitions. Extract those if your loose-file mod otherwise relies on packed base data. Game table files are not redistributed in the source ZIP.
-
-### Review and apply the merge
-
-From a PowerShell window at the mod root, use the included Creator's installer mode. Replace these paths:
-
-```powershell
-& '.\d2rloader\tools\town-vendor\Merchant Creator.exe' --install-data --mod 'D:\Games\D2R\mods\Example' --base 'D:\Games\D2R\mods\Example\d2rloader\plugins\basefiles-and-backups\basefiles' --report '.\curator-install-plan.json'
-```
-
-This writes a reviewable report without applying the plan. Run again with **`--apply`** to install. The frozen Windows application may return control before its report is written; wait for the report and check for an `error` field. Source users run `python tools/install_data.py` with the same arguments.
+The first-run Windows dialog follows the Windows UI language, with English as the fallback. In-game text follows the game language. Both include all 13 supported game languages.
 
 The installer appends five owned NPC identities and pricing rows, adds an owned graphics row and HD aliases, inserts only owned strings in all 13 supported languages, and places a reserved marker beside each stash. It preserves row order, maps TSV columns by exact name and rejects conflicting markers/identities. It disables combined town caches where needed. Only reviewed version-18, tag-free DS1 files are supported; modified towns with an occupied target location need manual placement work.
 
-Writes occur with the game/loader closed and the shared mod installer lock held. Replaced files are backed up under `d2rloader/plugins/basefiles-and-backups/backups/madmike-town-vendor/`. Failure rolls completed writes back. The `madmike-town-vendor-install.toml` completion token is written after the data plan succeeds; completed installations are skipped on subsequent runs. The token is not shipped in release defaults. To deliberately redo installation, back up the existing installation and remove only that owned token while the loader is closed, then review the plan again. Customized appearance collisions are refused.
+Setup runs during plugin initialization and holds the shared mod installer lock through planning, backups, writes, rollback and completion. Replaced files are backed up under `d2rloader/plugins/basefiles-and-backups/backups/madmike-town-vendor/`, including a restore manifest. Stale compiled versions of changed owned tables are backed up and removed. Failure rolls completed writes back; missing/unsupported inputs leave setup retryable. The plugin does not install its gameplay hooks in the launch that changes data.
 
-An existing active `.curator` is preserved. A new install receives the supplied example, unless `--recipe <path>` selects another validated file. The installer does not change save-format settings or characters.
+The `madmike-town-vendor-install.toml` completion token is committed last. Completed installations, including those made by the earlier installer, are skipped on subsequent launches. The token is not shipped in release defaults. To deliberately repeat setup, back up the installation and remove only that owned token while the loader is closed. Customized appearance/identity collisions are refused.
+
+Runtime ledgers, characters, other plugins and the loader's save-format settings are not changed by setup. Extended-save selection remains a deliberate loader-level choice because it affects existing characters and save rollback; the DLL initializes only its own settings.
 
 ### Verify in game
 
@@ -65,13 +131,13 @@ Launch through D2RLoader yourself. Check the Curator beside each town stash, ena
 
 Its Market catalog contains **9,010 templates and 43 payment currencies** compiled against extracted base-game Reign of the Warlock 3.4 tables. The source database `balance/pricing.sqlite` contains the same researched economy restricted to base-game item codes and vanilla named-item records. Custom mod names, custom codes and mod-specific named valuations are excluded. Entries unsafe to generate remain ineligible for NPC offers even where a valuation is retained.
 
-The Salvage example follows MadMike's lottery structure. The lottery fallback accepts non-quest Unique/Set inputs after any matching ordered rules. It has 30% failure, with the remaining chance divided equally between rune and custom-reward modes. Rune mode selects one to three rewards using count weights 70/25/5. Custom-reward mode selects one to ten using weights 50/25/10/5/3/2/2/1/1/1. Hierarchical pools weight gems, jewels, jewelry, named equipment and materials; low rune grades are more common. The recipe viewer calculates exact odds from the file. `salvage-example.toml` is its editable source. Mod-only reward codes from the original mod are omitted from this public example.
+The Salvage example follows MadMike's reward structure. It appears as a populated **Unique and set items** recipe in the same list as every other recipe. It accepts non-quest Unique/Set inputs that earlier recipes did not handle. It has 30% failure, with the remaining chance divided equally between rune and other-reward groups. Rune rewards select one to three items using amount weights 70/25/5. Other rewards select one to ten using weights 50/25/10/5/3/2/2/1/1/1. Groups contain gems, jewels, jewelry, named equipment and materials; low rune grades are more common. The recipe viewer calculates exact odds from the file. `salvage-example.toml` is its editable source. Mod-only reward codes from the original mod are omitted from this public example.
 
 Loading an example changes the Creator draft. It does not apply until saved. Preserve your custom file before replacing its selected sections.
 
 ## 4. Creating a custom `.curator`
 
-Launch Merchant Creator and select the mod root. It reads the mod's actual item catalog and active file. Choose **Include Shop / Salvage / Market** independently, edit the relevant pages, then **Save changes** for that mod or **Export** a separate `.curator` for distribution. Use Load preset to start from an example. Saving while the game/loader is running is refused.
+Optionally extract the separate Creator ZIP into the mod root, then launch Merchant Creator and select that root. It reads the mod's actual item catalog and active file. Choose **Include Shop / Salvage / Market** independently, edit the relevant pages, then **Save changes** for that mod or **Export** a separate `.curator` for distribution. Use Load preset to start from an example. Saving while the game/loader is running is refused. Creator is for authoring; users of a supplied `.curator` do not need it.
 
 The file contains metadata, feature flags, the selected service sections, an item catalog for Shop/Salvage and a separately compressed Market catalog. It is not plain TOML. Do not edit its bytes or rename TOML to `.curator`; use Creator import/export or the Python source APIs.
 
@@ -88,7 +154,7 @@ With Shop false, omit `town-vendor` and `stock`; with Salvage false, omit `scrap
 
 Optional password protection defaults to off. Protected files must be unlocked on the Windows account running the game. The local `.key` cache is bound to the exact file/account; do not distribute it or expect it to work elsewhere. Unlock updated protected files again. A mod intended to work immediately for every player should normally ship an unprotected file.
 
-Saves preserve unrelated TOML sections and the user's `[iht] exclude` choice. The IHT mirror is synchronized, or removed if exclusion is enabled. IHT metadata is not the plugin's enable switch. Never distribute runtime ledgers, local keys, user saves or installation-complete tokens as defaults.
+Saves preserve unrelated TOML sections and the user's `[iht] exclude` choice. The IHT mirror is synchronized, or removed if exclusion is enabled. IHT metadata is not the plugin's enable switch. Never distribute runtime ledgers, local keys, user saves or installation-complete tokens as generic defaults/examples. A fully prepared mod retains its genuine setup marker only alongside its verified installed data, as described in Method B.
 
 ## 5. Optional Shop stock for mod creators
 
@@ -116,15 +182,32 @@ quality = 2
 
 Replace the example codes with real mod-specific codes. The mod must define those items first; this plugin does not create item table definitions. The native transaction determines gold price and purchase rules. Configured stock remains available through the normal permanent-stock mechanism. There is one stock list, no testing stock switch and no one-gold override. Separate town identities keep stock independent. Other vendors retain their native behavior.
 
-## 6. Salvage rules and lotteries
+## 6. Salvage recipes
 
-Stage items on the Salvage page through supported native inventory interactions, then use Salvage or Salvage All. Staging does not destroy an item. Quest/protected or unmatched inputs remain unchanged. The first matching ordered rule is used; reorder deliberately.
+The **Salvage** tab contains one recipe list. Select a recipe to see its accepted items and rewards directly. Add, Copy, Remove, Move up and Move down edit that list. Put specific unique/set/other-item recipes above broader recipes such as all Uniques, all Sets or an item category. For every staged item, the runtime checks from top to bottom and uses the **first enabled matching recipe**. A broad recipe placed first will take priority over a specific recipe below it. An unmatched item stays unchanged.
 
-Filters accept codes, inherited item types and qualities. Empty filters are broad. An output specifies code, quality, count bounds and optional item level. Independent mode checks each output's chance separately; weighted mode chooses rewards by relative weights for the selected number of rolls. Rule failure chance is evaluated before reward selection: a configured failed roll consumes the input without rewards. Crafted rewards need fixed recipe properties and are not supported as arbitrary direct outputs.
+Use **Specific unique / set items…** for exact named inputs. Same-base items are distinguished by identity; same-name variants such as Rainbow Facets can be selected individually. Base-item codes, inherited item categories and quality checkboxes provide general filters. Leaving the general filters empty means any non-quest item, subject to any named selection. Clear the named selection to turn a copied specific recipe into a general one.
+
+Each recipe chooses its rewards in one of three ways: **Each reward separately** checks every reward's chance; **Choose by weight** draws rewards for the chosen number of draws; **Choose from reward groups** uses nested weighted choices and amount chances. These are reward options within the same recipe list. The grouped rewards are visible and editable inline. A larger weight makes a choice more common among its siblings. Amount chances `70, 25, 5` mean relative chances for one, two or three rewards.
+
+The recipe's Failure % is checked once before its rewards. A failed salvage consumes the input and its socket contents without rewards. A 100% reward chance still applies after that failure check. Choose exact Unique/Set rewards with the named-item picker rather than entering record numbers. Table keys, base codes and variant bindings are checked against the selected mod before saving and again by the runtime. Crafted rewards require fixed crafting properties and are not supported as arbitrary direct outputs.
+
+The following authoring example gives one specific unique a rune, then handles normal caps below it. General Unique/Set recipes can follow both. Creator's list order is the file's order:
 
 ```toml
 [scrap]
 enabled = true
+
+[[scrap.rules]]
+id = "The Hand of Broc into a rune"
+uniques = ["The Hand of Broc"]
+qualities = [7]
+output_mode = "independent"
+
+[[scrap.rules.outputs]]
+code = "r01"
+quality = 2
+chance_percent = 100
 
 [[scrap.rules]]
 id = "Normal caps into a low rune"
@@ -142,9 +225,9 @@ chance_percent = 100
 item_level = 1
 ```
 
-Use the supplied lottery for hierarchical randomized rewards. The lottery editor exposes modes, pools, groups, prizes, count weights and failure chance. Weights are relative within their parent, not all percentages of the entire operation. The viewer reports per-draw and per-input probabilities, accounting for failure and multiple draws. Unique/set rewards use the actual table key and compiled record ID. A mod that reorders named tables needs regenerated IDs/catalogs.
+Older files with a separate `scrap.lottery` section still load. Creator presents those rewards as the last ordinary recipe, with the same failure chance and probabilities. Explicitly saving from Creator writes the unified recipe form; simply opening a file does not change it. New grouped recipes use `output_mode = "grouped"` and nested `rewards`. Optional `uniques`/`sets` keys select named inputs; Creator includes `unique_records`/`set_records` when an exact same-name variant is selected. Runtime compiled indices are resolved from the active mod's tables rather than trusting a stored physical position.
 
-Collect rewards before repeating when the page cannot accommodate more. Technical placement failure preserves the input; prepared rolls are retained for the session so reopening a panel cannot repeatedly reroll an input for free. A successful exchange consumes the real input, including its socket contents according to the exchange policy. Back up saves before applying new recipes to valuable items.
+Stage items on the in-game Salvage page, then use Salvage or Salvage All. Staging does not destroy an item. Quest/protected items remain unchanged. Collect rewards before repeating when the page cannot accommodate more. Technical placement failure preserves the input; prepared rolls are retained for the session so reopening a panel cannot repeatedly reroll an input for free. A successful exchange consumes the real input, including its socket contents. Back up saves before applying new recipes to valuable items.
 
 ## 7. Market behavior
 
