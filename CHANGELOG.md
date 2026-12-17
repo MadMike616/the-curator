@@ -6,6 +6,7 @@
 - One Salvage recipe list, checked from top to bottom. Existing grouped rewards appear directly in the tab and retain their odds; they can be moved or copied alongside any other recipe.
 - Specific unique/set inputs and rewards, including individual same-name variants, with identity validation against the mod's tables. Broader recipes handle items not matched above them.
 - Separate step-by-step installation guides for players and mod creators, including the automatically created default `.curator`, its recipes/pricing, and packaging a fully prepared mod.
+- Clear cached Market row colors immediately on opening, before the first offers are generated, to prevent a brief red flash.
 
 ## 1.0.0 — 2026-12-17
 

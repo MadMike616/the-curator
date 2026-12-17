@@ -34,3 +34,17 @@ inline void BundleRenderCases() {
     R::view.rows.clear();R::mode=R::view.mode=R::Mode::Own;R::Render(owner,nullptr);Check(!visibleFlags[nameHandles.at("edge0_sold")]&&!visibleFlags[nameHandles.at("edge0_expired")],"empty recycled rows clear sale status borders");
     widgets=oldWidgets;R::items=oldItems;R::panels=oldPanels;R::view=oldView;R::mode=oldMode;R::ready=oldReady;R::opened=oldOpened;R::hasSelection=oldHasSelection;R::selected=oldSelected;R::rangeHeld=oldRanges;R::categories=oldCategories;stringId=oldStringId;stringText=oldStringText;
 }
+inline void LoadingViewCases() {
+    using namespace TownVendor;const auto oldWidgets=widgets;const auto oldPanels=R::panels;const auto oldView=R::view;const auto oldMode=R::mode;
+    const auto oldReady=R::ready.load(),oldOpened=R::opened.load(),oldSelection=R::hasSelection;const auto oldPage=R::pageNumber;const auto oldRanges=R::rangeHeld;
+    const auto oldStringId=stringId;const auto oldStringText=stringText;stringId=UiStringId;stringText=UiStringText;
+    WidgetService ui{};ui.findPanel=UiPanel;ui.findWidget=UiFind;ui.setWidgetVisible=UiVisible;ui.setWidgetEnabled=UiFlag;ui.setText=UiText;ui.setTooltipText=UiText;ui.releaseHandle=UiRelease;widgets=&ui;
+    PanelService panelService{};panelService.getPanelInfo=UiInfo;R::panels=&panelService;R::ready=true;R::opened=true;R::hasSelection=false;R::mode=R::Mode::Buy;R::rangeHeld=BundleRanges;
+    R::view={};R::view.game=generation.load();R::view.session=R::epoch.load();R::view.mode=R::Mode::Own;R::view.page=3;R::view.status="Ready";R::view.rows.resize(32);
+    for(unsigned i=0;i<8;++i)for(const auto* status:{"sold","expired"})R::With("edge"+std::to_string(i)+"_"+status,[&](auto handle){ui.setWidgetVisible(owner,handle,true);});
+    R::ShowLoadingView();
+    Check(R::view.rows.empty()&&R::view.mode==R::Mode::Buy&&R::view.status=="Loading"&&R::pageNumber==0,"opening Market clears stale cached rows synchronously before offers are generated");
+    for(unsigned i=0;i<8;++i)for(const auto* status:{"sold","expired"})Check(!visibleFlags.at(nameHandles.at("edge"+std::to_string(i)+"_"+status)),"every sale-status overlay is hidden during the first loading frame");
+    for(unsigned i=0;i<8;++i)for(const auto* color:{"","_magic","_rare","_set","_unique","_crafted","_gray","_red"})Check(!visibleFlags.at(nameHandles.at("name"+std::to_string(i)+color)),"first loading frame contains no stale colored listing text");
+    widgets=oldWidgets;R::panels=oldPanels;R::view=oldView;R::mode=oldMode;R::ready=oldReady;R::opened=oldOpened;R::hasSelection=oldSelection;R::pageNumber=oldPage;R::rangeHeld=oldRanges;stringId=oldStringId;stringText=oldStringText;
+}

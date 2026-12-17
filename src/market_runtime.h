@@ -724,6 +724,13 @@ void __cdecl Render(const PluginContext*,void*) noexcept {
         PriceFields();
     }catch(...){owner->LogWarn("Curator Market: its UI could not refresh; reopen the panel.");}
 }
+void ShowLoadingView() {
+    View initial;initial.game=generation.load();initial.session=epoch.load();initial.mode=mode;
+    {std::lock_guard lock(viewMutex);view=std::move(initial);}
+    // Reset cached native widgets in this UI callback, before the first paint
+    // can race the game-thread catalog/offer generation and its later refresh.
+    Render(owner,nullptr);
+}
 void Close() {
     TextInput::Invalidate();ScrapRuntime::Cursor::stopInput();
     if(panels&&panel)panels->closePanel(owner,panel);opened.store(false);marketInteractionNpc.store(0);epoch.fetch_add(1);busy.store(false);hasSelection=false;
@@ -757,7 +764,7 @@ void __cdecl OpenQueued(const PluginContext*,void* token) noexcept {
         });With("quality",[&](auto handle){
             if(widgets->setDropdownSelection(owner,handle,0)!=Widgets::Result::Success||widgets->setWidgetEventMessage(owner,handle,Widgets::EventKind::DropdownChanged,"MadMikeCuratorMarket","Quality")!=Widgets::Result::Success)
                 throw std::runtime_error("The native quality dropdown could not be configured.");
-        });ClearSelection();TextInput::Invalidate();Queue();RequestFocus("search");threads->runOnUiThread(owner,Monitor,token);
+        });ClearSelection();ShowLoadingView();TextInput::Invalidate();Queue();RequestFocus("search");threads->runOnUiThread(owner,Monitor,token);
     }catch(const std::exception& error){Error(error);Close();}
 }
 bool __fastcall Open() noexcept {

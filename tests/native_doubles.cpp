@@ -183,6 +183,7 @@ int main(int argc,char** argv) {
     D2RL::PluginContext context{};context.contextSize=D2RL::PluginContextSize;context.abiVersion=D2RL_PLUGIN_ABI_VERSION;context.api=&api;
     owner=&context;
     PortableMarketTests::Run();
+    MarketTests::LoadingViewCases();
     if(argc==3&&std::string_view(argv[1])=="--completed"){CompletedTests::Run(std::filesystem::path(argv[2]));std::cout<<checks<<" completed-stock checks passed.\n";return 0;}
     if(argc==4&&std::string_view(argv[1])=="--completed-price-audit"){CompletedTests::Prices(std::filesystem::path(argv[2]),std::filesystem::path(argv[3]));return 0;}
     if(argc>1){RecipeFileTests::Run(std::filesystem::path(argv[1]));LotteryTests::Run(std::filesystem::path(argv[1]));MarketTests::Run(std::filesystem::path(argv[1]));CompletedTests::Run(std::filesystem::path(argv[1]));PathTests::Run(std::filesystem::path(argv[1]));}
