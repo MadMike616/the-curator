@@ -3,3 +3,6 @@
 *.sqlite binary
 *.png binary
 *.sprite binary
+
+# Exclude the workspace-only hook inventory template.
+HOOK_INVENTORY_TEMPLATE.md export-ignore
