@@ -54,6 +54,20 @@ python tools/build_presets.py --salvage presets/salvage-example.toml --market re
 
 ## Publication verification
 
-Commit the final source and tag `v1.1.0`. CPack's Source component creates the complete `madmike-town-vendor-1.1.0-source/` export; extract the actual ZIP into a fresh folder and repeat the documented Release build/tests/package steps there. Publish the runtime from that clean build, its source ZIP, optional Creator ZIP, `release-manifest.json` and `SHA256SUMS.txt`. Do not distribute object/PDB/import-library files, caches, personal configs, Market ledgers or installation tokens. Verify x64/Release, loader ABI resource, exports, MadMike author, FileVersion/ProductVersion and package hashes. Clean-build success is not a claim of byte-for-byte reproducibility.
+Commit the final source and tag `v<version>` using the value in `VERSION`. CPack's Source component creates the complete `madmike-town-vendor-<version>-source/` export; extract the actual ZIP into a fresh folder and repeat the documented Release build/tests/package steps there. Publish the runtime from that clean build, its source ZIP, optional Creator ZIP, `release-manifest.json` and `SHA256SUMS.txt`. Do not distribute object/PDB/import-library files, caches, personal configs, Market ledgers or installation tokens. Verify x64/Release, loader ABI resource, exports, MadMike author, FileVersion/ProductVersion and package hashes. Clean-build success is not a claim of byte-for-byte reproducibility.
 
 User-run testing through D2RLoader remains necessary for native gameplay, UI placement, purchase/return/collection, save/reload and plugin interactions. Record exact qualification and limits in the manifest.
+
+The standard suite covers setup preservation/rollback, exact item identities and native page/input routes, atomic transactions and recovery, legal jewel affixes and captured charged-skill modifiers, stock/purchase pricing, Main/Alternate switching, refresh restoration and Curator sale refusal. Market cases include same-item payment restrictions, mixed forty-item pack replay/failure, quantity/durability refill verification, Superior Perfect Rolls, gem/Rare scheduling, newest-first pagination and basic-shop recommendation eligibility. Activity tests cover saved-search baselines/accepted alerts, bounded History artwork and settlement-only Sold receipts.
+
+Compaction tests preserve active/unpaid/returnable/unresolved/foreign-owner records, shared pending inputs/outputs and runeword components; reject failed/partial cleanup and repeat 600 forty-offer retirements without payment loss or unbounded growth. Full protected-state capacity remains readable while refill stops. Comparison tests cover current equipment identities/slots, actual compiled native layout/newline behavior, measured native widths/heights, both screenshot shapes, independent main anchoring, right-side/stacked equipment, subpixel outline coverage, Ctrl/Shift interaction and failure/release/closure restoration.
+
+Optional read-only active-mod audits use the mod's own package and recipe:
+
+```text
+native_doubles.exe --jewel-pool <mod-data-package> <active.curator>
+native_doubles.exe --basic-shop-prices <mod-data-package> <active.curator>
+native_doubles.exe --compaction-audit <mod-data-package> <active.curator> <ledger.market> <report.json>
+```
+
+The compaction audit simulates removal under an explicit future runtime stock-absence assumption; it never authorizes or performs live cleanup. User-run testing remains required for unsupported mods/builds, all slot/weapon-set combinations and native interactions. The final testing build's comparison appearance was user-confirmed. Long background stability is not certified: an earlier engine entity-pool crash did not prove a plugin cause, and removing repeated unchanged-offer native construction is not claimed as a confirmed crash fix.

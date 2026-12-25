@@ -1,0 +1,53 @@
+[
+  {
+    "id": 65350,
+    "Key": "MadMikeStockSwitch",
+    "enUS": "Switch stock",
+    "zhTW": "切換商品",
+    "deDE": "Sortiment wechseln",
+    "esES": "Cambiar existencias",
+    "frFR": "Changer de stock",
+    "itIT": "Cambia assortimento",
+    "koKR": "상품 전환",
+    "plPL": "Zmień asortyment",
+    "esMX": "Cambiar existencias",
+    "jaJP": "品揃えを切替",
+    "ptBR": "Trocar estoque",
+    "ruRU": "Сменить ассортимент",
+    "zhCN": "切换商品"
+  },
+  {
+    "id": 65351,
+    "Key": "MadMikeStockMain",
+    "enUS": "Main stock",
+    "zhTW": "主要商品",
+    "deDE": "Hauptsortiment",
+    "esES": "Existencias principales",
+    "frFR": "Stock principal",
+    "itIT": "Assortimento principale",
+    "koKR": "기본 상품",
+    "plPL": "Główny asortyment",
+    "esMX": "Existencias principales",
+    "jaJP": "通常の品揃え",
+    "ptBR": "Estoque principal",
+    "ruRU": "Основной ассортимент",
+    "zhCN": "主要商品"
+  },
+  {
+    "id": 65352,
+    "Key": "MadMikeStockAlternate",
+    "enUS": "Alternate stock",
+    "zhTW": "替代商品",
+    "deDE": "Alternatives Sortiment",
+    "esES": "Existencias alternativas",
+    "frFR": "Stock alternatif",
+    "itIT": "Assortimento alternativo",
+    "koKR": "대체 상품",
+    "plPL": "Alternatywny asortyment",
+    "esMX": "Existencias alternativas",
+    "jaJP": "別の品揃え",
+    "ptBR": "Estoque alternativo",
+    "ruRU": "Дополнительный ассортимент",
+    "zhCN": "替代商品"
+  }
+]

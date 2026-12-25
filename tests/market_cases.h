@@ -42,8 +42,8 @@ Items::Result __cdecl Exchange(const PluginContext*,const Items::Transaction* tx
         world.push_back(item);tx->outputItems[i]=item.handle;}
     ++exchanges;result->outputCount=tx->outputCount;return faultExchangeAfterCommit?Items::Result::CallbackFault:Items::Result::Success;
 }
-std::uint16_t __fastcall UiStringId(const D2RL::Reimplementations::StringView* text,std::uint16_t) noexcept {return std::string_view(text->data,text->size)=="MadMikeMarketSaleNotification"?2:1;}
-const char* __fastcall UiStringText(std::uint16_t id) noexcept {return id==2?"[Market] Sold: {item}. Collect payment in My Listings.":"Market";}
+std::uint16_t __fastcall UiStringId(const D2RL::Reimplementations::StringView* text,std::uint16_t) noexcept {const auto key=std::string_view(text->data,text->size);return key=="MadMikeMarketSaleNotification"?2:key=="MadMikeMarketWatchNotification"?3:key=="MadMikeMarketMissingPayment"?4:key=="MadMikeMarketDurability"?5:key=="ItemStats1h"?6:key=="ItemStats1d"?7:key=="ItemStats1i"?8:key=="ItemStats1l"?9:1;}
+const char* __fastcall UiStringText(std::uint16_t id) noexcept {return id==2?"[Market] Sold: {item}. Collect payment in My Listings.":id==3?"[Market] {item}: {count} new matching offers.":id==4?"Missing from your main inventory: {items}.":id==5?"Durability: {current} of {maximum}":id==6?"Defense: %d":id==7?"Durability: %i of %i":id==8?"Quantity: %d of %d":id==9?"One-Hand Damage: %d to %d":"Market";}
 using WR=Widgets::Result;
 #include "market_traits_cases.h"
 WR __cdecl UiPanel(const PluginContext*,const char*,Widgets::WidgetHandle* out) noexcept {*out=1;return WR::Success;}
@@ -54,7 +54,7 @@ unsigned focusedField{};
 unsigned dropdownIndex{};
 WR __cdecl UiDropdown(const PluginContext*,Widgets::WidgetHandle,unsigned* out) noexcept {*out=dropdownIndex;return WR::Success;}
 WR __cdecl UiFind(const PluginContext*,Widgets::WidgetHandle,const char* name,Widgets::WidgetHandle* out) noexcept {
-    if(std::string_view(name).starts_with("name")||std::string_view(name).starts_with("edge")){const auto [at,inserted]=nameHandles.emplace(name,static_cast<Widgets::WidgetHandle>(100+nameHandles.size()));(void)inserted;*out=at->second;}
+    if(std::string_view(name).starts_with("name")||std::string_view(name).starts_with("edge")||std::string_view(name).starts_with("row")){const auto [at,inserted]=nameHandles.emplace(name,static_cast<Widgets::WidgetHandle>(100+nameHandles.size()));(void)inserted;*out=at->second;}
     else *out=std::string_view(name)=="selection"?90:std::string_view(name)=="ask"?3:std::string_view(name)=="payment"?4:std::string_view(name)=="search"?5:2;return WR::Success;
 }
 WR __cdecl UiFlag(const PluginContext*,Widgets::WidgetHandle,bool) noexcept {return WR::Success;}
@@ -92,6 +92,7 @@ Items::Result __cdecl CreateItem(const PluginContext*,PlayerHandle,const Items::
 }
 unsigned previewCalls{},liveTooltipCalls{};
 #include "market_damage_cases.h"
+#include "market_layered_cases.h"
 #include "market_eligibility_cases.h"
 #include "market_generation_cases.h"
 #include "market_bundle_cases.h"
@@ -99,6 +100,13 @@ unsigned previewCalls{},liveTooltipCalls{};
 #include "market_notifications_cases.h"
 #include "market_recovery_cases.h"
 #include "market_projection_cases.h"
+#include "market_community_cases.h"
+#include "market_history_cases.h"
+#include "market_settlement_cases.h"
+#include "market_hover_cases.h"
+#include "market_stock_cases.h"
+#include "market_compaction_cases.h"
+#include "market_comparison_cases.h"
 bool heldRanges{};bool HoldRanges() noexcept {return heldRanges;}
 std::vector<unsigned> previewFlags;
 Items::Result __cdecl Tooltip(const PluginContext*,ItemHandle,char*,unsigned,unsigned*) noexcept {++liveTooltipCalls;return Items::Result::StaleHandle;}
@@ -111,6 +119,7 @@ Items::Result __cdecl SplashPreview(const PluginContext*,const Items::ItemPrevie
     const auto text=TownVendor::MarketDisplay::Tag('3')+std::to_string(spec->stats[0].value)+"% melee splash damage";
     if(size<=text.size())return Items::Result::BufferTooSmall;std::memcpy(out,text.c_str(),text.size()+1);return Items::Result::Success;
 }
+#include "market_snapshot_cases.h"
 inline void QueueRegression(const std::filesystem::path& directory,const std::vector<unsigned char>& member) {
     using namespace TownVendor;
     const auto oldThreads=threads;const auto oldWidgets=widgets;const auto oldPanels=R::panels;const auto oldItems=R::items;const auto oldInventory=R::inventory;
@@ -132,13 +141,16 @@ inline void QueueRegression(const std::filesystem::path& directory,const std::ve
     Check(R::pendingCatalog.empty()&&std::all_of(R::view.rows.begin(),R::view.rows.end(),[](const auto& row){return row.item.handle&&row.action&&!row.price.empty();}),"each initial offer has its own native item and exact displayed payment");
     Check(world.empty(),"browsing leaves no generated offer items in the player's inventory or saved custom pages");
     Check(uiCallback==R::Render&&std::filesystem::exists(R::StatePath(false)),"offers are persisted and refresh is scheduled on the UI thread");uiCallback(owner,uiToken);uiCallback=nullptr;
+    const auto nativeIdAfterFirst=nextId,previewsAfterFirst=previewCalls;
+    for(unsigned poll=0;poll<6;++poll){Check(R::Queue({}, {},true),"unchanged background Market poll schedules normally");gameCallback(owner,gameToken);gameCallback=nullptr;Check(world.empty(),"background snapshots leave no generated gameplay items");uiCallback(owner,uiToken);uiCallback=nullptr;}
+    Check(nextId==nativeIdAfterFirst&&previewCalls==previewsAfterFirst,"unchanged background polls create neither gameplay items nor temporary native tooltip items");
     const auto superiorCount=static_cast<unsigned>(std::count_if(R::view.rows.begin(),R::view.rows.end(),[](const auto& row){return row.item.quality==Items::Quality::Superior;}));
     Check(previewCalls==8+superiorCount,"all stock receives a native preview and Superior items also resolve their exact modifier body");
     {const auto originalRanges=R::rangeHeld;R::rangeHeld=HoldRanges;R::nextPoll=GetTickCount64()+5000;previewFlags.clear();heldRanges=true;
     R::Monitor(owner,reinterpret_cast<void*>(static_cast<std::uintptr_t>(R::epoch.load())));
     Check(previewFlags.size()==8-superiorCount&&std::all_of(previewFlags.begin(),previewFlags.end(),[](auto flags){return flags==Items::ItemPreviewShowStatRanges;}),"Ctrl uses native ranges for ordinary items and the exact cached Superior variant without a game poll");
     previewFlags.clear();heldRanges=false;R::Monitor(owner,reinterpret_cast<void*>(static_cast<std::uintptr_t>(R::epoch.load())));
-    Check(previewFlags.size()==8-superiorCount&&std::all_of(previewFlags.begin(),previewFlags.end(),[](auto flags){return flags==0;}),"releasing Ctrl restores captured values and reuses the actual Superior modifier body");
+    Check(previewFlags.empty(),"releasing Ctrl reuses already formatted immutable value tooltips without making new native display items");
     Check(!gameCallback&&world.empty(),"range toggling creates no gameplay stock or inventory transaction");R::rangeHeld=originalRanges;}
     Check(liveTooltipCalls==0,"Buy never resolves a destroyed stock handle against a live client item");
     {SharedEvents::UiMessageEvent changed{};changed.structSize=SharedEvents::UiMessageEventSize;changed.target="MadMikeCuratorMarket";changed.command="Quality";changed.text=nullptr;
@@ -240,7 +252,6 @@ inline void Run(const std::filesystem::path& package) {
     auto catalog=M::ParseCatalog(TownVendor::RecipeFile::Inflate(member));
     EligibilityCases(package,catalog);
     BundleCases(package,catalog);
-    BundleRenderCases();
     Check(catalog.entries.size()==10739&&catalog.currencies.size()==43,"Market includes the compiled researched catalog and 43 payment currencies");
     {const auto* snow=M::FindEntry(catalog,"runeword:Runeword239");
     Check(snow&&!snow->automaticQuote&&M::Price(*snow,.5)>3&&M::SuggestedPrice(*snow,.5)==0,"Snowdrop keeps its research band but its explicit no-auto-quote flag prevents the misleading four-Ist suggestion");}

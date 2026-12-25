@@ -10,7 +10,7 @@ def main():
     entry=source/'tools'/'creator.py'
     if not entry.is_file():raise SystemExit('This source package does not contain that creator edition.')
     declared=(source/'VERSION').read_text().strip();base=declared.split('-')[0]
-    version=base
+    version=declared
     fixed=tuple(map(int,base.split('.')))+(0,)
     version_file=out/'creator-version.txt'
     values={'CompanyName':'MadMike','Author':'MadMike','FileDescription':'The Curator — Creator',

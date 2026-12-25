@@ -555,6 +555,7 @@ bool QueueCursor(void* grid,const Cell* cell,Kind kind) noexcept {
     }catch(...){if(acquired)busy.store(false);return false;}
 }
 bool __fastcall Put(void* grid,const Cell* cell) noexcept {
+    if(ShopSales::Drop(grid))return false;
     if(!OwnedGrid(grid))return nextPut?nextPut(grid,cell):false;
     // Never delegate the owned grid to the ambiguous legacy page-6 route.
     return QueueCursor(grid,cell,Kind::CursorPut);
@@ -564,6 +565,7 @@ bool __fastcall Take(void* grid,const Cell* cell) noexcept {
     return QueueCursor(grid,cell,Kind::CursorTake);
 }
 void __fastcall Activate(void* grid,Cell cell) noexcept {
+    if(ShopSales::Shortcut(grid,cell.x,cell.y))return;
     // Slot 32 is called before the loader's activation listener and legacy
     // custom-page shortcut. Its eight-byte cell is passed by VALUE, not pointer.
     if(!OwnedGrid(grid)) {if(nextActivate)nextActivate(grid,cell);return;}

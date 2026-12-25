@@ -103,6 +103,7 @@ def make_book(model,catalog,name,enabled=True,extras=None,features=None):
     core.validate(model,catalog)
     book={'recipe-book':{'version':1,'edition':core.EDITION,'name':name,'author':'MadMike','created_utc':datetime.now(timezone.utc).isoformat()},'features':dict(selection)}
     if selection['shop']:book.update({'town-vendor':{'enabled':enabled,'categories':list(model['categories'])},**{p:deepcopy(model[p]) for p in core.STOCK_PROFILES}})
+    if selection['shop'] and model.get('alternate_gold_price',0):book['town-vendor']['alternate_gold_price']=model['alternate_gold_price']
     if selection['salvage']:book['scrap']=deepcopy(model['scrap'])
     if selection['shop'] or selection['salvage']:
         book['recipe-catalog']=[{'code':i.code,'name':i.name,'kind':i.kind,'types':sorted(i.types),'width':i.width,'height':i.height,'quest':i.quest} for i in catalog.values()]
@@ -113,7 +114,7 @@ def make_book(model,catalog,name,enabled=True,extras=None,features=None):
 def validate_book(book):
     try:
         meta=book['recipe-book'];rows=book.get('recipe-catalog',[]);selection=features_from(book)
-        allowed={'recipe-book','features','town-vendor','stock','scrap','recipe-catalog','market','market-catalog'}
+        allowed={'recipe-book','features','town-vendor','stock','alternate-stock','scrap','recipe-catalog','market','market-catalog'}
         if core.EDITION=='public' and (meta.get('edition','public')!='public' or set(book)-allowed):
             raise FileError('This file uses a different creator edition. Open it with the creator that made it.')
         if meta['version']!=1 or not isinstance(meta['name'],str) or len(meta['name'])>512 or not isinstance(rows,list) or len(rows)>4096:raise ValueError()

@@ -2,13 +2,16 @@
 #include "market_store.h"
 #include "market_layouts.h"
 #include <shlobj.h>
+#include <D2RLPlugin/overlay.h>
 #include <deque>
+#include <ctime>
 #include <mutex>
 #include <regex>
 #include <utility>
 #include <tuple>
 #include "market_display.h"
 #include "market_superior.h"
+#include "market_layered.h"
 #include "market_splash.h"
 #include "market_search.h"
 #include "market_completed.h"
@@ -16,6 +19,7 @@
 #include "market_traits.h"
 #include "market_eligibility.h"
 #include "market_generation.h"
+#include "market_jewel_packs.h"
 
 namespace TownVendor::MarketRuntime {
 using namespace D2RL;
@@ -29,6 +33,7 @@ MarketCompleted::Definitions completedDefinitions;
 MarketTraits::Definitions traits;
 MarketEligibility::Definitions eligibility;
 MarketGeneration::Definitions generationRules;
+std::set<unsigned> layeredStats;
 const GameRuleService* itemRules{};
 std::set<std::uint32_t> declaredMaterials;
 std::set<unsigned> rejectedCompleted;
@@ -37,22 +42,35 @@ std::uint64_t rejectedGeneration{};
 std::atomic_bool ready{},opened{},busy{},scheduled{},stockFault{};std::atomic_uint64_t epoch{1};std::atomic_uint npcId{},town{};
 std::atomic_int stockIndex{-1},escrowIndex{-1};std::atomic_uint64_t pageGame{};
 std::atomic_bool refreshPending{};
-enum class Mode {Buy,Sell,Own};
-struct Row {std::uint64_t id{};Items::ItemInfo item{};std::string name,condition,price,status,icon;bool action{};Items::ItemPreviewSpec preview{};std::vector<Items::ItemPreviewStat> previewStats;bool previewValid{};unsigned bundleCount{1};int graphic{-1};};
+enum class Mode {Buy,Sell,Own,History,Watch};
+struct TradeFailure:std::runtime_error {std::string key,detail;TradeFailure(std::string value,std::string more={}):std::runtime_error("Market action: "+value),key(std::move(value)),detail(std::move(more)) {}};
+struct Row {std::uint64_t id{};Items::ItemInfo item{};std::string name,condition,price,status,icon,tooltip,query;unsigned filter{};char nameColor{};bool action{};Items::ItemPreviewSpec preview{};std::vector<Items::ItemPreviewStat> previewStats;bool previewValid{},randomJewels{};unsigned bundleCount{1},maximumQuantity{};std::int64_t created{};int graphic{-1};std::string tooltipText;};
+void SortNewestFirst(std::vector<Row>& rows){std::stable_sort(rows.begin(),rows.end(),[](const auto& a,const auto& b){return std::pair{a.created,a.id}>std::pair{b.created,b.id};});}
 std::string RowTitle(const Row& row){return (row.bundleCount>1?std::to_string(row.bundleCount)+" \xc3\x97 ":std::string{})+MarketDisplay::Plain(row.name);}
-struct View {std::uint64_t game{},session{};Mode mode{};std::vector<Row> rows;unsigned page{},pages{1};std::string status{"Loading"},character;bool hardcore{};};
-struct Job {std::uint64_t game{},session{};PlayerHandle player{};Mode mode{};unsigned page{},quality{};std::string search,action,ask,character;bool hardcore{};Row selected;};
+struct View {std::uint64_t game{},session{};Mode mode{};std::vector<Row> rows;unsigned page{},pages{1};std::string status{"Loading"},character,detail;bool hardcore{},failed{};};
+struct Job {std::uint64_t game{},session{};PlayerHandle player{};Mode mode{};unsigned page{},quality{};std::string search,action,ask,character;bool hardcore{};Row selected;bool background{};};
 std::mutex workMutex,viewMutex;std::deque<Job> jobs;View view;
 Mode mode{Mode::Buy};unsigned pageNumber{},qualityFilter{};std::string search;Row selected;bool hasSelection{};
 std::string character;bool hardcore{};ULONGLONG nextPoll{};
 void EnsureCatalog() {
     if(catalog.entries.empty()){catalog=Market::ParseCatalog(RecipeFile::Inflate(pendingCatalog));pendingCatalog.clear();pendingCatalog.shrink_to_fit();declaredMaterials.clear();
-        for(const auto& entry:catalog.entries)if(entry.kind=="material"||entry.kind=="rune")declaredMaterials.insert(entry.code);}
+        for(const auto& entry:catalog.entries)if(entry.kind=="material"||entry.kind=="rune")declaredMaterials.insert(entry.code);
+        if(catalog.suffixCount!=generationRules.suffixes.size())throw std::runtime_error("Market affix offsets do not match the active mod.");
+        MarketJewelPacks::Add(catalog,generationRules);}
     if(catalog.suffixCount!=generationRules.suffixes.size())throw std::runtime_error("Market affix offsets do not match the active mod.");
 }
 
 Market::Fingerprint Fingerprint(const Items::ItemInfo& item) {return {item.code,static_cast<unsigned>(item.quality),item.generationSeed,item.itemSeed,(item.quality==Items::Quality::Unique||item.quality==Items::Quality::Set||item.quality==Items::Quality::Inferior)?item.qualityRecordId:-1,static_cast<unsigned>(std::max(item.quantity,1))};}
-const char* L(std::string_view suffix) {const auto key="MadMikeMarket"+std::string(suffix);const auto* result=TownVendor::Text(key);return result?result:"";}
+const char* L(std::string_view suffix) {const auto key="MadMikeMarket"+std::string(suffix);const LocalizationService* service{};std::array<char,2048> value{};
+    if(owner&&owner->QueryService(&service)==ServiceQueryResult::Success&&HasLocalizationServiceField(service,LocalizationServiceRequiredSize)&&service->getStringByKey
+        &&service->getStringByKey(owner,key.c_str(),value.data(),static_cast<unsigned>(value.size()),nullptr)==Localization::Result::Success){thread_local std::map<std::string,std::string> strings;auto& text=strings[key];text=value.data();return text.c_str();}
+    const auto* result=TownVendor::Text(key);return result?result:"";}
+std::string RandomJewelLabel() {
+    const LocalizationService* localization{};std::array<char,512> text{};
+    if(owner->QueryService(&localization)==ServiceQueryResult::Success&&HasLocalizationServiceField(localization,LocalizationServiceRequiredSize)
+        &&localization->getStringByKey&&localization->getStringByKey(owner,"MadMikeMarketRandomJewels",text.data(),static_cast<unsigned>(text.size()),nullptr)==Localization::Result::Success)return text.data();
+    return "Random Jewels";
+}
 void Error(const std::exception& error) {owner->LogWarn(("Curator Market: "+std::string(error.what())).c_str());}
 std::filesystem::path StatePath(bool hc) {return dataDirectory/L"market-state"/(hc?L"hardcore.market":L"softcore.market");}
 std::span<const unsigned char> Resource(unsigned id) {
@@ -142,7 +160,8 @@ Items::ItemCreateSpec Spec(const Market::Entry& e,const Market::Listing& l) {
     Items::ItemCreateSpec s{};s.structSize=Items::ItemCreateSpecSize;s.code=e.code;s.quality=static_cast<Items::Quality>(e.quality);s.qualityRecordId=e.record<0?Items::RandomQualityRecord:static_cast<unsigned>(e.record);
     if(e.quality==7)s.flags=Items::ItemCreateFlagBit(Items::ItemCreateFlag::AllowDuplicateUnique);
     s.itemLevel=e.level;s.quantity=Items::DefaultValue;s.durability=Items::DefaultValue;
-    if(l.bundleUnit||generationRules.Commodity(e)){const auto b=generationRules.bases.find(e.code);if(b!=generationRules.bases.end()&&b->second.stackable)s.quantity=l.item.code?l.item.quantity:1;}
+    if(const auto b=generationRules.bases.find(e.code);b!=generationRules.bases.end()&&b->second.stackable
+        &&(l.item.code||l.bundleUnit||generationRules.Commodity(e)))s.quantity=l.item.code?l.item.quantity:1;
     // Let D2R establish a valid seed pair on first preparation. Later visits use
     // the actual retained native identity, never two unrelated catalog RNG values.
     if(l.item.code){s.seedMode=Items::SeedMode::Deterministic;s.generationSeed=l.item.generation;s.itemSeed=l.item.seed;}
@@ -235,7 +254,7 @@ const Market::Entry* Match(const Items::ItemInfo& item) {
         return nullptr;
     }
     const Market::Entry* best=nullptr;unsigned specificity=0;
-    for(const auto& entry:catalog.entries)if(entry.kind!="runeword"&&entry.code==item.code&&entry.quality==static_cast<unsigned>(item.quality)) {
+    for(const auto& entry:catalog.entries)if(!entry.bundleOnly&&entry.kind!="runeword"&&entry.code==item.code&&entry.quality==static_cast<unsigned>(item.quality)) {
         if(entry.record>=0&&entry.record!=item.qualityRecordId)continue;
         if(entry.kind=="base"&&(entry.sockets!=item.socketCount||entry.ethereal!=((item.stateFlags&Items::ItemStateEthereal)!=0)))continue;
         bool matches=true;for(unsigned i=0;i<entry.prefixes.size();++i)if(std::find(std::begin(item.prefixIds),std::end(item.prefixIds),entry.prefixes[i])==std::end(item.prefixIds))matches=false;
@@ -245,6 +264,10 @@ const Market::Entry* Match(const Items::ItemInfo& item) {
     return best;
 }
 struct UnsupportedOffer:std::runtime_error {using std::runtime_error::runtime_error;bool completedBackend{};};
+std::vector<Market::Payment> OfferPayment(double value,std::mt19937_64& random,std::uint32_t code,unsigned maxItems=60) {
+    try {return Market::MakePayment(catalog,value,random,code,maxItems);}
+    catch(const Market::PaymentUnavailable& error){throw UnsupportedOffer(error.what());}
+}
 void DisableCompletedOffers(Market::State& state) {
     completedSessionFailed=true;
     for(auto& entry:catalog.entries)if(entry.kind=="runeword")entry.offerable=false;
@@ -272,20 +295,78 @@ double FairValue(const Market::Entry* entry,const Items::ItemInfo& item,bool aut
 bool GeneratedLegal(const Items::ItemInfo& item,const Items::ItemCreateSpec& spec,const Market::Entry& entry) {
     unsigned limit=0;
     if(item.socketCount&&(!itemRules||!itemRules->getMaxSockets||itemRules->getMaxSockets(owner,item.handle,&limit)!=GameRules::Result::Success))return false;
-    return generationRules.Actual(item,spec,entry,limit);
+    if(!generationRules.Actual(item,spec,entry,limit)||!MarketJewelPacks::ExactAffixes(entry,item))return false;
+    if(!generationRules.ChargeLimits(item).empty()){
+        std::array<Items::ItemStatValue,512> values{};Items::ItemDetails detail{};detail.structSize=Items::ItemDetailsSize;
+        if(items->getItemDetails(owner,item.handle,&detail,values.data(),static_cast<unsigned>(values.size()))!=Items::Result::Success||detail.statCount>values.size()
+            ||!generationRules.ChargeLayers(item,std::span(values).first(detail.statCount)))return false;
+    }return true;
+}
+bool JunkRolls(const Market::Entry& entry,const Items::ItemInfo& item) {
+    if(!entry.junkJewel||entry.junkRollBounds.empty())return true;
+    std::array<Items::ItemStatValue,512> values{};Items::ItemDetails detail{};detail.structSize=Items::ItemDetailsSize;
+    return items->getItemDetails(owner,item.handle,&detail,values.data(),static_cast<unsigned>(values.size()))==Items::Result::Success
+        &&detail.statCount<=values.size()&&MarketJewelPacks::WorthlessRolls(entry,std::span(values).first(detail.statCount));
 }
 void RejectCreated(PlayerHandle player,ItemHandle handle,Market::Listing& listing,const Items::ItemInfo* item=nullptr) {
     if(items->destroyItem(owner,player,handle,Items::SocketedItemPolicy::RejectIfNotEmpty)!=Items::Result::Success){
         if(item)listing.item=Fingerprint(*item);stockFault=true;throw std::runtime_error("Rejected Market stock could not be reclaimed; Market is blocked.");
     }
 }
+Items::ItemInfo FullyRepaired(PlayerHandle player,const Items::ItemInfo& before) {
+    if(before.maximumDurability<=0)return before;
+    if(before.durability<0||before.durability>before.maximumDurability)throw std::runtime_error("Invalid Market offer durability; no trade was authorized.");
+    if(before.durability==before.maximumDurability)return before;
+    if(before.container!=Items::ItemContainer::CustomPage||before.inventoryPage!=stockIndex||!before.handle)
+        throw std::runtime_error("Market can repair only its own temporary offer stock.");
+    Items::ItemEdit edit{};edit.structSize=Items::ItemEditSize;edit.fields=static_cast<unsigned>(Items::EditField::Durability);edit.durability=static_cast<unsigned>(before.maximumDurability);
+    if(!items->editItem||items->editItem(owner,player,before.handle,&edit)!=Items::Result::Success)
+        throw std::runtime_error("Could not fully repair the Market offer; no trade was authorized.");
+    Items::ItemInfo after{};after.structSize=Items::ItemInfoSize;
+    if(items->getItemInfo(owner,before.handle,&after)!=Items::Result::Success||after.handle!=before.handle
+        ||after.runtimeId!=before.runtimeId||after.classId!=before.classId||Fingerprint(after)!=Fingerprint(before)
+        ||after.container!=before.container||after.inventoryPage!=before.inventoryPage||after.stateFlags!=before.stateFlags
+        ||after.socketCount!=before.socketCount||after.maximumDurability!=before.maximumDurability||after.durability!=after.maximumDurability)
+        throw std::runtime_error("Repaired Market offer verification failed; no trade was authorized.");
+    return after;
+}
+unsigned WeaponStackLimit(const Items::ItemInfo& item) {
+    const auto base=generationRules.bases.find(item.code);
+    if(base==generationRules.bases.end()||!base->second.equipment||!base->second.stackable)return 0;
+    unsigned limit{};
+    if(!item.handle||!itemRules||!itemRules->getTotalMaxStack||itemRules->getTotalMaxStack(owner,item.handle,&limit)!=GameRules::Result::Success||!limit||limit>INT32_MAX)
+        throw std::runtime_error("The weapon's native stack limit could not be verified.");
+    return limit;
+}
+Items::ItemInfo FullyStocked(PlayerHandle player,const Items::ItemInfo& before,Market::Fingerprint& journal) {
+    auto item=FullyRepaired(player,before);const auto maximum=WeaponStackLimit(item);
+    if(!maximum||item.quantity==static_cast<int>(maximum))return item;
+    if(item.quantity<1||item.quantity>static_cast<int>(maximum)||item.container!=Items::ItemContainer::CustomPage||item.inventoryPage!=stockIndex)
+        throw std::runtime_error("Only valid owned weapon stock can be filled.");
+    Items::ItemEdit edit{};edit.structSize=Items::ItemEditSize;edit.fields=static_cast<unsigned>(Items::EditField::Quantity);edit.quantity=maximum;
+    const auto result=items->editItem?items->editItem(owner,player,item.handle,&edit):Items::Result::Unsupported;
+    if(result==Items::Result::Success){journal=Fingerprint(item);journal.quantity=maximum;}
+    Items::ItemInfo after{};after.structSize=Items::ItemInfoSize;
+    const bool read=items->getItemInfo(owner,item.handle,&after)==Items::Result::Success;
+    auto identity=read?Fingerprint(after):Market::Fingerprint{};identity.quantity=Fingerprint(item).quantity;
+    const bool same=read&&after.handle==item.handle&&after.runtimeId==item.runtimeId&&after.classId==item.classId&&identity==Fingerprint(item)
+        &&after.container==item.container&&after.inventoryPage==item.inventoryPage&&after.stateFlags==item.stateFlags&&after.socketCount==item.socketCount
+        &&after.durability==item.durability&&after.maximumDurability==item.maximumDurability;
+    // Keep an exact cleanup identity even if the SDK reports a partial quantity edit.
+    if(same&&after.quantity>0)journal=Fingerprint(after);
+    if(result!=Items::Result::Success||!same||after.quantity!=static_cast<int>(maximum))throw std::runtime_error("The full weapon quantity could not be verified; no trade was authorized.");
+    return after;
+}
 Items::ItemInfo PrepareUnit(PlayerHandle player,Market::Listing& listing,std::vector<Items::ItemInfo>& world) {
+    if(listing.player||listing.status!="available")throw std::runtime_error("Only available generated offers can be prepared.");
     const auto* entry=Market::FindEntry(catalog,listing.entry);if(!entry)throw std::runtime_error("Missing offer definition.");
     if(!eligibility.Offer(*entry,declaredMaterials)||!generationRules.Offer(*entry))throw UnsupportedOffer("Market withdrew an ineligible item definition.");
     if(listing.item.code)if(const auto* found=Find(world,listing.item,stockIndex)){
         if(!Eligible(*found,true))throw std::runtime_error("The retained offer is no longer eligible for purchase.");
-        if(entry->kind!="runeword"&&!GeneratedLegal(*found,Spec(*entry,listing),*entry))throw UnsupportedOffer("The retained item no longer satisfies generation rules.");
-        listing.condition=ActualCondition(*found,entry);return *found;
+        if(entry->kind!="runeword"&&(!GeneratedLegal(*found,Spec(*entry,listing),*entry)||!JunkRolls(*entry,*found)))throw UnsupportedOffer("The retained item no longer satisfies generation rules.");
+        const auto repaired=FullyStocked(player,*found,listing.item);
+        for(auto& stored:world)if(stored.handle==repaired.handle){stored=repaired;break;}
+        listing.condition=ActualCondition(repaired,entry);return repaired;
     }
     if(entry->kind=="runeword") {const auto recipe=completedDefinitions.recipes.find(static_cast<unsigned>(entry->runeword));
         if(!MarketCompletedNative::verified||recipe==completedDefinitions.recipes.end()||!MarketCompleted::Valid(completedDefinitions,recipe->second,listing.completed))throw UnsupportedOffer("Completed runeword construction is unavailable for "+listing.entry+".");}
@@ -305,6 +386,11 @@ Items::ItemInfo PrepareUnit(PlayerHandle player,Market::Listing& listing,std::ve
         RejectCreated(player,handle,listing,&item);
         throw UnsupportedOffer("Market withdrew an item that failed native generation validation; its valuation definition was retained.");
     }
+    if(entry->junkJewel&&!JunkRolls(*entry,item)) {
+        RejectCreated(player,handle,listing,&item);
+        if(!listing.item.code&&attempt<127)continue;
+        throw UnsupportedOffer("A random jewel could not satisfy the worthless-roll limits.");
+    }
     if(entry->kind=="runeword") {
         MarketCompletedNative::owned.push_back({item,{},{}});
         try {const auto& recipe=completedDefinitions.recipes.at(static_cast<unsigned>(entry->runeword));
@@ -313,8 +399,11 @@ Items::ItemInfo PrepareUnit(PlayerHandle player,Market::Listing& listing,std::ve
             if(listing.item.code&&Fingerprint(item)!=listing.item)throw std::runtime_error("Completed offer seed identity changed.");
         }catch(const std::exception& error){UnsupportedOffer failure("Completed offer "+listing.entry+" was withdrawn: "+error.what());failure.completedBackend=true;throw failure;}
     }
-    listing.item=Fingerprint(item);listing.itemFlags=item.stateFlags;listing.condition=ActualCondition(item,entry);
-    if(listing.payment.empty()) {const auto* priced=Match(item);if(!priced)priced=entry;listing.fair=FairValue(priced,item,false,&listing.completed);if(listing.fair<=0)throw std::runtime_error("Completed offer valuation could not be verified.");std::mt19937_64 random(listing.id^listing.seed);listing.payment=Market::MakePayment(catalog,listing.fair*listing.seller,random);}
+    // Record the exact identity first so TemporaryStock can reclaim it even if
+    // a repair or its verification fails before the offer is displayed.
+    listing.item=Fingerprint(item);item=FullyStocked(player,item,listing.item);
+    listing.itemFlags=item.stateFlags;listing.condition=ActualCondition(item,entry);
+    if(listing.payment.empty()) {const auto* priced=Match(item);if(!priced)priced=entry;listing.fair=FairValue(priced,item,false,&listing.completed);if(listing.fair<=0)throw std::runtime_error("Completed offer valuation could not be verified.");std::mt19937_64 random(listing.id^listing.seed);if(!listing.bundleUnit)listing.payment=OfferPayment(listing.fair*listing.seller,random,item.code);}
     world.push_back(item);return item;
     }
 }
@@ -322,14 +411,17 @@ Items::ItemInfo PrepareOffer(PlayerHandle player,Market::Listing& listing,std::v
     if(listing.status!="available")throw std::runtime_error("This offer needs purchase recovery; no items were recreated.");
     if(listing.bundleCount==1)return PrepareUnit(player,listing,world);
     const auto* entry=Market::FindEntry(catalog,listing.entry);
-    if(!entry||!generationRules.Commodity(*entry)||listing.bundleCount>12||listing.bundleCount<2||listing.bundleItems.size()!=listing.bundleCount-1)throw UnsupportedOffer("Invalid commodity bundle.");
-    Items::ItemInfo first{};double unitFair=0;std::vector<Market::Fingerprint> seen;
-    for(unsigned i=0;i<listing.bundleCount;++i){auto unit=listing;unit.bundleCount=1;unit.bundleItems.clear();unit.bundleUnit=true;unit.item=i?listing.bundleItems[i-1]:listing.item;
+    if(!entry||(!Market::RandomJewels(listing)&&!generationRules.Commodity(*entry))||listing.bundleCount>Market::MaxBundleCount||listing.bundleCount<2||listing.bundleItems.size()!=listing.bundleCount-1)throw UnsupportedOffer("Invalid item bundle.");
+    Items::ItemInfo first{};double lotFair=0;std::vector<Market::Fingerprint> seen;
+    for(unsigned i=0;i<listing.bundleCount;++i){const auto* member=MarketJewelPacks::Member(catalog,listing,i);
+        if(!member||!member->offerable||!generationRules.Offer(*member))throw UnsupportedOffer("Unqualified bundle member.");
+        auto unit=listing;unit.entry=member->id;unit.bundleCount=1;unit.bundleItems.clear();unit.bundleEntries.clear();unit.bundleUnit=true;unit.item=i?listing.bundleItems[i-1]:listing.item;
         Items::ItemInfo actual{};try{actual=PrepareUnit(player,unit,world);}catch(...){if(i)listing.bundleItems[i-1]=unit.item;else listing.item=unit.item;throw;}
-        if(i)listing.bundleItems[i-1]=unit.item;else{listing.item=unit.item;listing.itemFlags=unit.itemFlags;listing.condition=unit.condition;first=actual;unitFair=unit.fair;}
+        if(i)listing.bundleItems[i-1]=unit.item;else{listing.item=unit.item;listing.itemFlags=unit.itemFlags;listing.condition=unit.condition;first=actual;}
+        lotFair+=FairValue(member,actual,false);
         if(unit.item.quantity!=1||std::find(seen.begin(),seen.end(),unit.item)!=seen.end())throw UnsupportedOffer("Bundle units did not have distinct, exact one-item identities.");seen.push_back(unit.item);
     }
-    if(listing.payment.empty()){listing.fair=unitFair*listing.bundleCount;std::mt19937_64 random(listing.id^listing.seed);listing.payment=Market::MakePayment(catalog,listing.fair*listing.seller,random);}
+    if(listing.payment.empty()){listing.fair=lotFair;std::mt19937_64 random(listing.id^listing.seed);listing.payment=OfferPayment(listing.fair*listing.seller,random,first.code,std::min(60u,64u-listing.bundleCount));}
     unsigned operations=listing.bundleCount;for(const auto& p:listing.payment)operations+=p.quantity;
     if(operations>64)throw UnsupportedOffer("Bundle payment exceeds one atomic trade.");
     return first;
@@ -346,6 +438,7 @@ int Graphic(const Items::ItemInfo& item) noexcept {
 }
 void CapturePreview(Row& row) {
     if(!row.item.handle||Unidentified(row.item))return;
+    row.maximumQuantity=WeaponStackLimit(row.item);
     std::array<Items::ItemStatValue,512> values{};Items::ItemDetails details{};details.structSize=Items::ItemDetailsSize;
     if(items->getItemDetails(owner,row.item.handle,&details,values.data(),static_cast<unsigned>(values.size()))!=Items::Result::Success||details.statCount>values.size())return;
     const auto& item=row.item;auto& p=row.preview;p.structSize=Items::ItemPreviewSpecSize;p.code=item.code;p.quality=item.quality;
@@ -361,23 +454,26 @@ void CapturePreview(Row& row) {
     for(const auto& [key,value]:totals){if(value<INT32_MIN||value>INT32_MAX)return;row.previewStats.push_back({key.first,key.second,static_cast<int>(value)});}
     row.previewValid=item.quality!=Items::Quality::Inferior;
 }
+#include "market_snapshots.h"
+bool ClearTemporaryStock(PlayerHandle player,const Market::State& state) noexcept {
+    try {
+        if(!MarketCompletedNative::Cleanup(items,player,stockIndex,&state)){
+            stockFault=true;owner->LogError("Curator Market: unresolved runeword stock retained; cleanup and record compaction stopped.");return false;
+        }
+        for(const auto& item:ReadItems(player,Items::ContainerBit(Items::ItemContainer::CustomPage))) {
+            if(item.inventoryPage!=stockIndex)continue;const auto identity=Fingerprint(item);
+            const bool generated=!Market::ProtectedTemporary(state,identity)&&std::any_of(state.listings.begin(),state.listings.end(),[&](const auto& listing){
+                return !listing.player&&listing.owner.empty()&&(listing.status=="available"||listing.status=="expired")&&Market::Owns(listing,identity);
+            });
+            if(generated&&items->destroyItem(owner,player,item.handle,Items::SocketedItemPolicy::RejectIfNotEmpty)!=Items::Result::Success)stockFault=true;
+        }
+    }catch(...){stockFault=true;}
+    if(stockFault)owner->LogError("Curator Market: temporary stock cleanup failed; Market is blocked to prevent retaining generated offers in the character save.");
+    return !stockFault.load();
+}
 struct TemporaryStock {
     PlayerHandle player;Market::State& state;bool done{};
-    bool Clear() noexcept {
-        if(done)return !stockFault.load();done=true;
-        try {
-            if(!MarketCompletedNative::Cleanup(items,player,stockIndex))stockFault=true;
-            for(const auto& item:ReadItems(player,Items::ContainerBit(Items::ItemContainer::CustomPage))) {
-                if(item.inventoryPage!=stockIndex)continue;
-                const bool generated=std::any_of(state.listings.begin(),state.listings.end(),[&](const auto& listing){
-                    return !listing.player&&(listing.status=="available"||listing.status=="expired")&&Market::Owns(listing,Fingerprint(item));
-                });
-                if(generated&&items->destroyItem(owner,player,item.handle,Items::SocketedItemPolicy::RejectIfNotEmpty)!=Items::Result::Success)stockFault=true;
-            }
-        }catch(...){stockFault=true;}
-        if(stockFault)owner->LogError("Curator Market: temporary stock cleanup failed; Market is blocked to prevent retaining generated offers in the character save.");
-        return !stockFault.load();
-    }
+    bool Clear() noexcept {if(done)return !stockFault.load();done=true;return ClearTemporaryStock(player,state);}
     ~TemporaryStock(){Clear();}
 };
 bool Move(PlayerHandle player,const Items::ItemInfo& item,Items::ItemContainer destination,Inventory::PageRegistrationHandle page=0) {
@@ -391,15 +487,17 @@ bool Move(PlayerHandle player,const Items::ItemInfo& item,Items::ItemContainer d
     if(!success)UntrackEscrow(item.runtimeId);return success;
 }
 void Buy(PlayerHandle player,Market::Listing& listing,std::vector<Items::ItemInfo>& world,const std::string& who,Market::State& state,const std::filesystem::path& path) {
-    if(listing.player||listing.status!="available")throw std::runtime_error("This listing is no longer available.");
+    if(listing.player||listing.status!="available")throw TradeFailure("OfferExpired");
     const auto* entry=Market::FindEntry(catalog,listing.entry);
-    if(!entry||!generationRules.Offer(*entry)||(listing.bundleCount>1&&!generationRules.Commodity(*entry)))throw std::runtime_error("The offered item no longer satisfies generation rules.");
+    if(!entry||!generationRules.Offer(*entry)||(listing.bundleCount>1&&!Market::RandomJewels(listing)&&!generationRules.Commodity(*entry)))throw std::runtime_error("The offered item no longer satisfies generation rules.");
     const auto parts=Market::Parts(listing);if(parts.size()!=listing.bundleCount)throw std::runtime_error("Incomplete bundle.");std::vector<Items::ItemInfo> stock;
-    for(const auto& fingerprint:parts){const auto* offered=Find(world,fingerprint,stockIndex);if(!offered||!Eligible(*offered,true))throw std::runtime_error("Reopen Market to prepare the complete offered lot.");
-        auto unit=listing;unit.item=fingerprint;unit.bundleUnit=listing.bundleCount>1;
-        if((listing.bundleCount>1&&fingerprint.quantity!=1)||(entry->kind!="runeword"&&!GeneratedLegal(*offered,Spec(*entry,unit),*entry)))throw std::runtime_error("An offered unit failed generation validation.");
+    for(unsigned index=0;index<parts.size();++index){const auto& fingerprint=parts[index];const auto* member=MarketJewelPacks::Member(catalog,listing,index);
+        if(!member||!member->offerable||!generationRules.Offer(*member))throw std::runtime_error("The offered member no longer satisfies generation rules.");
+        const auto* offered=Find(world,fingerprint,stockIndex);if(!offered||!Eligible(*offered,true))throw std::runtime_error("Reopen Market to prepare the complete offered lot.");
+        auto unit=listing;unit.entry=member->id;unit.item=fingerprint;unit.bundleUnit=listing.bundleCount>1;
+        if((listing.bundleCount>1&&fingerprint.quantity!=1)||(member->kind!="runeword"&&(!GeneratedLegal(*offered,Spec(*member,unit),*member)||!JunkRolls(*member,*offered))))throw std::runtime_error("An offered unit failed generation validation.");
         if(std::any_of(stock.begin(),stock.end(),[&](const auto& previous){return previous.handle==offered->handle;}))throw std::runtime_error("Duplicate bundle identity.");stock.push_back(*offered);}
-    std::vector<Items::ExistingItemOperation> operations;std::vector<Items::ItemInfo> paid;
+    std::vector<Items::ExistingItemOperation> operations;std::vector<Items::ItemInfo> paid;std::vector<Market::Payment> missing;
     for(const auto& requirement:listing.payment) {
         unsigned remaining=requirement.quantity;
         for(const auto& item:world)if(remaining&&item.container==Items::ItemContainer::Inventory&&item.code==requirement.code&&item.quality==Items::Quality::Normal&&!item.socketedItemCount) {
@@ -409,8 +507,10 @@ void Buy(PlayerHandle player,Market::Listing& listing,std::vector<Items::ItemInf
             else {op.kind=Items::ExistingItemOperationKind::Move;op.move.destination={.structSize=Items::ItemDestinationSize,.container=Items::ItemContainer::CustomPage,.placement=Items::Placement::Automatic,.customPageHandle=stockPage};paid.push_back(item);}
             operations.push_back(op);remaining-=amount;
         }
-        if(remaining)throw std::runtime_error("The exact displayed payment must be in your main inventory.");
+        if(remaining)missing.push_back({requirement.code,remaining});
     }
+    if(!missing.empty())throw TradeFailure("MissingPayment",Market::PaymentText(catalog,missing));
+    const auto paymentOperations=operations.size();
     for(const auto& unit:stock){Items::ExistingItemOperation delivery{};delivery.structSize=Items::ExistingItemOperationSize;delivery.kind=Items::ExistingItemOperationKind::Move;delivery.item=unit.handle;
         delivery.move.destination={.structSize=Items::ItemDestinationSize,.container=Items::ItemContainer::Inventory,.placement=Items::Placement::Automatic};operations.push_back(delivery);}
     if(operations.size()>64||listing.payment.empty())throw std::runtime_error("The payment cannot fit in one atomic trade.");
@@ -421,17 +521,18 @@ void Buy(PlayerHandle player,Market::Listing& listing,std::vector<Items::ItemInf
     if(outcome!=Items::Result::Success||result.committedOperationCount!=operations.size()) {
         auto current=ReadItems(player,Items::ContainerBit(Items::ItemContainer::CustomPage));
         if(std::all_of(parts.begin(),parts.end(),[&](const auto& f){return Find(current,f,stockIndex)!=nullptr;})){listing.status="available";listing.owner.clear();Market::Save(path,state);}
-        throw std::runtime_error("The trade did not complete. Keep sufficient inventory space; a reserved trade will be checked on reopening.");
+        throw TradeFailure(listing.status=="reserved"?"RecoveryPending":result.failureIndex!=Items::NoFailedOperation&&result.failureIndex>=paymentOperations?"PlacementFailed":"TradeChanged");
     }
-    listing.status="purchased";Market::Save(path,state);
+    listing.status="purchased";Market::RecordListing(state,listing,"Bought",Market::Now());Market::Save(path,state);
     // Payment items were moved atomically with delivery. Delete only these exact paid units, never another page.
     for(const auto& payment:paid) {Items::ItemInfo info{};info.structSize=Items::ItemInfoSize;if(items->getItemInfo(owner,payment.handle,&info)==Items::Result::Success&&info.inventoryPage==stockIndex&&Fingerprint(info)==Fingerprint(payment))
         items->destroyItem(owner,player,info.handle,Items::SocketedItemPolicy::RejectIfNotEmpty);}
 }
+void CaptureListingArt(const Market::State&,Market::Listing&,const std::vector<Items::ItemInfo>&);
 void Claim(PlayerHandle player,Market::Listing& listing,std::vector<Items::ItemInfo>& world,Market::State& state,const std::filesystem::path& path) {
     const auto* original=SaleInput(world,listing);if(!original)throw std::runtime_error("The saved escrow item was not found. The listing is retained for recovery.");
     if(listing.status=="active"||listing.status=="expired"||listing.status=="listing") {
-        if(!Move(player,*original,Items::ItemContainer::Inventory))throw std::runtime_error("There is insufficient inventory space to return this item.");listing.status="cancelled";Market::Save(path,state);return;
+        if(!Move(player,*original,Items::ItemContainer::Inventory))throw TradeFailure("PlacementFailed");listing.status="cancelled";Market::RecordListing(state,listing,"Returned",Market::Now());Market::Save(path,state);return;
     }
     if(listing.status!="sold"&&listing.status!="claiming")throw std::runtime_error("This listing has no payment to collect.");
     std::array<Items::ItemCreateSpec,64> outputs{};std::array<ItemHandle,64> handles{};unsigned count=0;
@@ -439,12 +540,12 @@ void Claim(PlayerHandle player,Market::Listing& listing,std::vector<Items::ItemI
     for(const auto& p:listing.payment)for(unsigned i=0;i<p.quantity;++i) {auto& spec=outputs[count++];spec.structSize=Items::ItemCreateSpecSize;spec.code=p.code;spec.quality=Items::Quality::Normal;spec.qualityRecordId=Items::RandomQualityRecord;
         spec.itemLevel=1;spec.quantity=Items::DefaultValue;spec.durability=Items::DefaultValue;spec.stateFlags=Items::ItemStateIdentified;spec.seedMode=Items::SeedMode::Deterministic;spec.generationSeed=static_cast<unsigned>(random());spec.itemSeed=static_cast<unsigned>(random());
         spec.destination={.structSize=Items::ItemDestinationSize,.container=Items::ItemContainer::Inventory,.placement=Items::Placement::Automatic};}
-    listing.status="claiming";Market::Save(path,state);
+    CaptureListingArt(state,listing,world);listing.status="claiming";Market::Save(path,state);
     const Items::TransactionInput input{original->handle,static_cast<unsigned>(std::max(original->quantity,1)),Items::SocketedItemPolicy::DestroyContents};
     const Items::Transaction transaction{.structSize=Items::TransactionSize,.player=player,.inputCount=1,.outputCount=count,.inputs=&input,.outputs=outputs.data(),.outputItems=handles.data(),.outputCapacity=64};
     Items::TransactionResult result{};result.structSize=Items::TransactionResultSize;
-    if(items->executeTransaction(owner,&transaction,&result)!=Items::Result::Success||result.outputCount!=count)throw std::runtime_error("Payment collection needs inventory space. Reopening checks the retained claim; it will not blindly pay twice.");
-    listing.status="claimed";Market::Save(path,state);
+    if(items->executeTransaction(owner,&transaction,&result)!=Items::Result::Success||result.outputCount!=count)throw TradeFailure("CollectFailed");
+    listing.status="claimed";Market::RecordListing(state,listing,"Sold",Market::Now());Market::Save(path,state);
 }
 void Reconcile(PlayerHandle,Market::State& state,std::vector<Items::ItemInfo>& world,const std::string& who,const std::filesystem::path&) {
     for(auto& listing:state.listings)if(listing.owner==who) {
@@ -480,7 +581,7 @@ void Reconcile(PlayerHandle,Market::State& state,std::vector<Items::ItemInfo>& w
                     const Market::Fingerprint expected{p.code,static_cast<unsigned>(Items::Quality::Normal),static_cast<unsigned>(random()),static_cast<unsigned>(random()),-1,1};
                     if(std::none_of(world.begin(),world.end(),[&](const auto& item){return item.container==Items::ItemContainer::Inventory&&Fingerprint(item)==expected;}))paid=false;
                 }
-                if(paid&&!listing.payment.empty())listing.status="claimed";
+                if(paid&&!listing.payment.empty()){listing.status="claimed";Market::RecordListing(state,listing,"Sold",Market::Now());}
             }
         }
         if(!listing.player&&(listing.status=="reserved"||listing.status=="purchased")) {
@@ -489,7 +590,7 @@ void Reconcile(PlayerHandle,Market::State& state,std::vector<Items::ItemInfo>& w
                 // Recovery must never execute a new paid trade without a click.
                 if(listing.status=="reserved"){listing.status="available";listing.owner.clear();}
             } else if(listing.status=="reserved") {
-                if(std::all_of(parts.begin(),parts.end(),[&](const auto& f){return std::any_of(world.begin(),world.end(),[&](const auto& item){return Fingerprint(item)==f&&item.container==Items::ItemContainer::Inventory;});}))listing.status="purchased";
+                if(std::all_of(parts.begin(),parts.end(),[&](const auto& f){return std::any_of(world.begin(),world.end(),[&](const auto& item){return Fingerprint(item)==f&&item.container==Items::ItemContainer::Inventory;});})){listing.status="purchased";Market::RecordListing(state,listing,"Bought",Market::Now());}
             }
         }
         if(listing.player&&listing.status=="listing") {
@@ -499,18 +600,20 @@ void Reconcile(PlayerHandle,Market::State& state,std::vector<Items::ItemInfo>& w
         // A claim without its input is deliberately held for review: don't recreate a possibly committed payout.
     }
 }
+#include "market_community_runtime.h"
+#include "market_history.h"
+#include "market_compaction_runtime.h"
 void __cdecl Render(const PluginContext*,void*) noexcept;
 void Publish(View updated);
-void PublishFailure(const Job& job) {
+void PublishFailure(const Job& job,const std::string& key="Failed",const std::string& detail={}) {
     View output;{std::lock_guard lock(viewMutex);if(view.game==job.game&&view.session==job.session&&view.mode==job.mode)output=view;}
-    output.game=job.game;output.session=job.session;output.mode=job.mode;output.status="Failed";Publish(std::move(output));
+    output.game=job.game;output.session=job.session;output.mode=job.mode;output.status=key;output.detail=detail;output.failed=true;Publish(std::move(output));
 }
 void Publish(View updated) {
     {std::lock_guard lock(viewMutex);view=std::move(updated);}threads->runOnUiThread(owner,Render,nullptr);
 }
-#include "market_notifications.h"
-void Process(const Job& job) {
-    if(rejectedGeneration!=job.game){rejectedCompleted.clear();completedSessionFailed=false;rejectedGeneration=job.game;}
+void QualifyCatalog() {
+    if(rejectedGeneration!=generation.load()){rejectedCompleted.clear();completedSessionFailed=false;rejectedGeneration=generation.load();}
     EnsureCatalog();
     for(auto& entry:catalog.entries)if(entry.kind=="runeword"&&entry.runeword>=0){const auto id=static_cast<unsigned>(entry.runeword);const auto r=completedDefinitions.recipes.find(id);
         entry.offerable=!completedSessionFailed&&MarketCompletedNative::verified&&authoritativeGeneration.load()==generation.load()&&authoritativeGame.load()&&!rejectedCompleted.contains(id)
@@ -520,36 +623,56 @@ void Process(const Job& job) {
     for(auto& entry:catalog.entries) {
         Items::ItemInfo metadata{};metadata.code=entry.code;metadata.quality=static_cast<Items::Quality>(entry.quality);metadata.qualityRecordId=entry.record;
         if(traits.Sunder(metadata)||!eligibility.Offer(entry,declaredMaterials)||!generationRules.Offer(entry))entry.offerable=false;
+        // Cheap early-shop gear has no defensible rune barter recommendation.
+        // Keep the original bands for generated Buy offers and preserve manual asks.
+        if(traits.BasicShop(entry))entry.automaticQuote=false;
         double high=0;for(const auto& b:entry.bands)high=std::max(high,b.high);
         entry.bundleEligible=entry.offerable&&generationRules.Commodity(entry)&&high*24<=largestCurrency*40;
+        const auto base=generationRules.bases.find(entry.code);entry.gem=entry.bundleEligible&&base!=generationRules.bases.end()&&base->second.types.contains("gem");
+        entry.perfectGem=entry.gem&&base->second.types.contains("gem4");
     }
-    Market::StoreLock lock(modDirectory);const auto path=StatePath(job.hardcore);auto state=Market::Load(path,catalog);const auto before=Market::Serialize(state);
+}
+void RequalifyOffers(Market::State& state) {
+    for(auto& listing:state.listings)if(!listing.player&&listing.status=="available") {
+        const auto* entry=Market::FindEntry(catalog,listing.entry);if(entry)listing.name=entry->name;
+        const bool invalidMember=std::any_of(listing.bundleEntries.begin(),listing.bundleEntries.end(),[&](const auto& id){const auto* member=Market::FindEntry(catalog,id);return !member||!member->offerable;});
+        if(!entry||!entry->offerable||invalidMember||(entry->kind=="runeword"&&!listing.completed.proof.empty()&&listing.completed.runeSeeds.empty())||(listing.item.code&&entry->kind!="runeword"&&listing.item.quality!=entry->quality)||(listing.item.code&&(entry->quality==5||entry->quality==7)&&listing.item.record!=entry->record)){listing.status="expired";state.nextRefresh=0;}
+    }
+    MarketGeneration::Requalify(state,catalog);Market::RepairSelfPayments(state,catalog);
+    if(state.offerPolicy<Market::CurrentOfferPolicy){
+        // Refresh generated, unpaid offers once for the new gem/quality mix.
+        // Player listings, purchases and uncertain transaction journals are retained.
+        for(auto& listing:state.listings)if(!listing.player&&listing.status=="available")listing.status="expired";
+        state.offerPolicy=Market::CurrentOfferPolicy;state.nextRefresh=0;
+    }
+}
+#include "market_notifications.h"
+void Process(const Job& job) {
+    QualifyCatalog();
+    Market::StoreLock lock(modDirectory);const auto path=StatePath(job.hardcore);auto state=Market::Load(path,catalog);const auto before=Market::Serialize(state);Market::NormalizeHistory(state);
     auto world=ReadItems(job.player,Items::ContainerBit(Items::ItemContainer::Inventory)|Items::ContainerBit(Items::ItemContainer::CustomPage));
     EnsurePages(job.player,job.game);
     TemporaryStock temporary{job.player,state};
     Reconcile(job.player,state,world,job.character,path);
+    RecoverRequests(state,world,job.character);Market::RetireRequests(state);
     WithdrawIneligibleSales(state,world);
     if(state.offerPolicy<1){
         for(auto& listing:state.listings)if(!listing.player&&listing.status=="available"&&!listing.payment.empty()){
             std::mt19937_64 random(state.seed^listing.id);listing.payment=Market::MakePayment(catalog,Market::Value(catalog,listing.payment),random);
         }state.offerPolicy=1;state.nextRefresh=0;
     }
-    for(auto& listing:state.listings)if(!listing.player&&listing.status=="available") {
-        const auto* entry=Market::FindEntry(catalog,listing.entry);if(entry)listing.name=entry->name;
-        if(!entry||!entry->offerable||(entry->kind=="runeword"&&!listing.completed.proof.empty()&&listing.completed.runeSeeds.empty())||(listing.item.code&&entry->kind!="runeword"&&listing.item.quality!=entry->quality)||(listing.item.code&&(entry->quality==5||entry->quality==7)&&listing.item.record!=entry->record)){listing.status="expired";state.nextRefresh=0;}
-    }
     const bool completedReady=std::any_of(catalog.entries.begin(),catalog.entries.end(),[](const auto& entry){return entry.offerable&&entry.kind=="runeword";});
     // Requalify once after saving the rune component seeds used for rolls.
     // Later purchases refill only on the persisted normal cadence.
     if(completedReady&&state.offerPolicy<5){state.offerPolicy=5;state.nextRefresh=0;}
-    MarketGeneration::Requalify(state,catalog);
-    if(state.offerPolicy<7){state.offerPolicy=7;state.nextRefresh=0;}
-    Market::Advance(state,catalog,settings,Market::Now());const auto now=state.lastTime;
+    RequalifyOffers(state);Market::ExpireOffers(state,Market::Now());
+    CompactMarketState(job.player,state,job.character,world);
+    Market::Advance(state,catalog,settings,Market::Now());const auto now=state.lastTime;CaptureHistoryArt(state,world,job.character);
     std::string status=completedSessionFailed?"CompletedUnavailable":"Ready";
     if(job.action=="buy") {
         auto found=std::find_if(state.listings.begin(),state.listings.end(),[&](const auto& l){return l.id==job.selected.id;});
-        if(found==state.listings.end())throw std::runtime_error("This listing has expired.");
-        if(Market::PaymentText(catalog,found->payment)!=job.selected.price)throw std::runtime_error("This listing changed since selection; review the displayed payment again.");
+        if(found==state.listings.end()||found->status!="available")throw TradeFailure("OfferExpired");
+        if(Market::PaymentText(catalog,found->payment)!=job.selected.price)throw TradeFailure("TradeChanged");
         const auto offered=PrepareOffer(job.player,*found,world);
         if(MarketDisplay::JewelSprite(job.selected.icon,offered.code)&&job.selected.graphic>=0
             &&Graphic(offered)!=job.selected.graphic)throw std::runtime_error("This jewel's graphic changed; reopen its listing before purchasing.");
@@ -559,9 +682,11 @@ void Process(const Job& job) {
         if(count>=8)throw std::runtime_error("Collect or cancel an existing listing first; each character can escrow eight items.");
         const auto candidate=std::find_if(world.begin(),world.end(),[&](const auto& i){return i.container==Items::ItemContainer::Inventory&&Fingerprint(i)==Fingerprint(job.selected.item);});
         if(candidate==world.end()||!Eligible(*candidate))throw std::runtime_error("The selected eligible inventory item changed.");
+        if(state.listings.size()>=Market::MaxListingRecords)throw TradeFailure("StorageFull");
         Market::Listing listing;listing.id=state.nextId++;listing.player=true;listing.owner=job.character;listing.name=job.selected.name;listing.condition=ActualCondition(*candidate);listing.item=Fingerprint(*candidate);listing.itemFlags=candidate->stateFlags;listing.status="listing";listing.created=now;listing.expires=now+settings.saleLife;
         listing.payment=Market::ParsePayment(catalog,job.ask);const auto* entry=Match(*candidate);listing.entry=entry?entry->id:"";listing.fair=FairValue(entry,*candidate);
-        state.listings.push_back(listing);Market::Save(path,state);const auto item=*candidate;
+        state.listings.push_back(listing);if(Market::Serialize(state).size()>Market::MaxStateBytes)throw TradeFailure("StorageFull");
+        Market::Save(path,state);const auto item=*candidate;
         if(!Move(job.player,item,Items::ItemContainer::CustomPage,escrowPage))throw std::runtime_error("The item could not be placed in its saved escrow page.");
         world=ReadItems(job.player,Items::ContainerBit(Items::ItemContainer::Inventory)|Items::ContainerBit(Items::ItemContainer::CustomPage));
         Reconcile(job.player,state,world,job.character,path);
@@ -573,11 +698,15 @@ void Process(const Job& job) {
         if(found->status=="cancelled")status="Returned";
         else if(found->status=="claimed")status="Collected";
         else {Claim(job.player,*found,world,state,path);status=sold?"Collected":"Returned";}
-    }
+    } else if(job.action=="savewatch"){SaveWatch(state,job);status="SearchSaved";}
+    else if(job.action=="removewatch") {const auto beforeCount=state.watches.size();std::erase_if(state.watches,[&](const auto& w){return w.owner==job.character&&w.id==job.selected.id;});
+        if(state.watches.size()==beforeCount)throw TradeFailure("SearchUnavailable");status="SearchRemoved";}
     world=ReadItems(job.player,Items::ContainerBit(Items::ItemContainer::Inventory)|Items::ContainerBit(Items::ItemContainer::CustomPage));
+    CaptureHistoryArt(state,world,job.character);
     for(unsigned attempt=0;;++attempt) {
     AssignCompleted(state);
-    View output;output.game=job.game;output.session=job.session;output.mode=job.mode;output.status=status;output.character=job.character;output.hardcore=job.hardcore;
+    View output;output.game=job.game;output.session=job.session;output.mode=job.mode;output.status=job.mode==Mode::Buy&&status=="Ready"&&Market::StockLimited(state,settings)?"StorageFull":status;output.character=job.character;output.hardcore=job.hardcore;
+    if(job.background){std::lock_guard viewLock(viewMutex);if(view.game==job.game&&view.session==job.session&&view.mode==job.mode&&view.failed){output.status=view.status;output.detail=view.detail;output.failed=true;}}
     const auto query=MarketSearch::Parse(job.search);
     const auto matches=[&](std::string_view name,const Items::ItemInfo& item,const Market::Entry* entry,std::string_view condition,unsigned bundleCount=1){const bool runeword=IsRuneword(item,entry);return MarketSearch::MatchesFilter(categories,static_cast<MarketSearch::Filter>(job.quality),item.code,static_cast<unsigned>(item.quality),runeword)&&SearchMatches(query,name,item,entry,condition,runeword,bundleCount);};
     if(job.mode==Mode::Sell) {
@@ -585,8 +714,16 @@ void Process(const Job& job) {
             const auto* entry=Match(item);const auto display=displayItems.find(item.code);
             auto name=entry?entry->name:display!=displayItems.end()?display->second.name:Market::CodeText(item.code);const auto condition=ActualCondition(item,entry);if(!matches(name,item,entry,condition))continue;
             Row row;row.item=item;row.name=MarketDisplay::Plain(name);row.condition=condition;row.action=true;row.status="List";row.icon=entry&&!entry->icon.empty()?entry->icon:display!=displayItems.end()?display->second.icon:"";
-            const auto fair=FairValue(entry,item);std::mt19937_64 random(item.itemSeed);if(fair>0)row.price=Market::PaymentText(catalog,Market::MakePayment(catalog,fair,random));output.rows.push_back(std::move(row));
+            const auto fair=FairValue(entry,item);std::mt19937_64 random(item.itemSeed);if(fair>0)try{row.price=Market::PaymentText(catalog,Market::MakePayment(catalog,fair,random,item.code));}catch(const Market::PaymentUnavailable&){}output.rows.push_back(std::move(row));
         }
+    } else if(job.mode==Mode::History) {
+        for(auto at=state.history.rbegin();at!=state.history.rend();++at)if(at->owner==job.character){auto row=HistoryRow(*at);
+            const auto* origin=HistoryOrigin(state,*at);const auto* entry=origin?Market::FindEntry(catalog,origin->entry):nullptr;
+            if(matches(row.name,row.item,entry,at->condition,row.bundleCount))output.rows.push_back(std::move(row));}
+    } else if(job.mode==Mode::Watch) {
+        static constexpr const char* filters[]{"All","Inferior","Normal","Superior","Magic","Set","Rare","Unique","Crafted","Runeword","Runes","Miscellaneous"};
+        for(const auto& w:state.watches)if(w.owner==job.character){Row row;row.id=w.id;row.query=w.query;row.filter=w.quality;row.name=w.query.empty()?L(filters[w.quality]):w.query;row.condition=L(filters[w.quality]);row.status="Watching";row.action=true;
+            row.tooltip=row.name+"\n"+row.condition+"\n"+L("WatchHint");output.rows.push_back(std::move(row));}
     } else for(auto& listing:state.listings) {
         if(job.mode==Mode::Buy&&(listing.player||listing.status!="available"))continue;
         if(job.mode==Mode::Own&&(!listing.player||listing.owner!=job.character||listing.status=="claimed"||listing.status=="cancelled"))continue;
@@ -595,19 +732,23 @@ void Process(const Job& job) {
         if(listing.completed.code){metadata.code=listing.completed.code;metadata.quality=static_cast<Items::Quality>(listing.completed.quality);metadata.socketCount=listing.completed.sockets;metadata.stateFlags=listing.completed.flags;}
         if(job.mode==Mode::Own)if(const auto* item=SaleInput(world,listing))metadata=*item;
         const bool hidden=job.mode==Mode::Own&&Unidentified(metadata);
-        const auto condition=hidden?Condition(metadata):metadata.handle?ActualCondition(metadata,entry):entry&&entry->kind=="runeword"?Condition(metadata,true):listing.condition;
-        if(!matches(hidden?L("Unidentified"):listing.name,metadata,entry,condition,listing.bundleCount))continue;
-        Row row;row.id=listing.id;row.name=listing.name;row.bundleCount=listing.bundleCount;row.condition=condition;row.status=listing.status;row.item=metadata;const auto artwork=displayItems.find(metadata.code);row.icon=entry&&!entry->icon.empty()?entry->icon:artwork!=displayItems.end()?artwork->second.icon:"";
+        const auto condition=Market::RandomJewels(listing)?std::string(L("Magic"))+" / "+L("Rare"):hidden?Condition(metadata):metadata.handle?ActualCondition(metadata,entry):entry&&entry->kind=="runeword"?Condition(metadata,true):listing.condition;
+        const auto lotName=Market::RandomJewels(listing)?RandomJewelLabel():listing.name;auto filterItem=metadata;
+        if(Market::RandomJewels(listing)&&(job.quality==static_cast<unsigned>(MarketSearch::Filter::Magic)||job.quality==static_cast<unsigned>(MarketSearch::Filter::Rare)))filterItem.quality=static_cast<Items::Quality>(job.quality);
+        if(!matches(hidden?std::string(L("Unidentified")):lotName,filterItem,entry,condition,listing.bundleCount))continue;
+        Row row;row.id=listing.id;row.created=listing.created;row.name=lotName;row.bundleCount=listing.bundleCount;row.randomJewels=Market::RandomJewels(listing);row.condition=condition;row.status=listing.status;row.item=metadata;const auto artwork=displayItems.find(metadata.code);row.icon=entry&&!entry->icon.empty()?entry->icon:artwork!=displayItems.end()?artwork->second.icon:"";
         if(hidden)row.name=L("Unidentified");
         row.price=listing.payment.empty()?"":Market::PaymentText(catalog,listing.payment);row.action=job.mode==Mode::Buy||listing.status=="active"||listing.status=="expired"||listing.status=="sold"||listing.status=="claiming";
         output.rows.push_back(std::move(row));
     }
+    if(job.mode==Mode::Buy)SortNewestFirst(output.rows);
     output.pages=std::max(1u,(static_cast<unsigned>(output.rows.size())+7)/8);output.page=std::min(job.page,output.pages-1);
     const auto first=std::min(output.rows.size(),static_cast<std::size_t>(output.page)*8),last=std::min(first+8,output.rows.size());
     // Reclaim only a known generated offer, never an untracked payment or any escrow item.
     for(const auto& item:world)if(item.container==Items::ItemContainer::CustomPage&&item.inventoryPage==stockIndex) {
         bool keep=false;for(auto i=first;i<last;++i)if(job.mode==Mode::Buy){const auto& row=output.rows[i];for(const auto& l:state.listings)if(!l.player&&l.id==row.id&&Market::Owns(l,Fingerprint(item))){keep=true;break;}}
-        const bool known=std::any_of(state.listings.begin(),state.listings.end(),[&](const auto& l){return !l.player&&(l.status=="available"||l.status=="expired")&&Market::Owns(l,Fingerprint(item));});
+        const auto identity=Fingerprint(item);
+        const bool known=!Market::ProtectedTemporary(state,identity)&&std::any_of(state.listings.begin(),state.listings.end(),[&](const auto& l){return !l.player&&l.owner.empty()&&(l.status=="available"||l.status=="expired")&&Market::Owns(l,identity);});
         if(!keep&&known)items->destroyItem(owner,job.player,item.handle,Items::SocketedItemPolicy::RejectIfNotEmpty);
     }
     // Replacement can change a filtered page's bounds. Do not retain a handle
@@ -617,32 +758,37 @@ void Process(const Job& job) {
     for(auto i=first;i<last;++i) {
         auto& row=output.rows[i];if(job.mode==Mode::Buy) {
             auto listing=std::find_if(state.listings.begin(),state.listings.end(),[&](const auto& l){return l.id==row.id;});
-            try {row.item=PrepareOffer(job.player,*listing,world);row.condition=listing->condition;row.price=Market::PaymentText(catalog,listing->payment);}
+            if(RestoreSnapshot(*listing,row))continue;
+            try {row.item=PrepareOffer(job.player,*listing,world);row.condition=Market::RandomJewels(*listing)?std::string(L("Magic"))+" / "+L("Rare"):listing->condition;row.price=Market::PaymentText(catalog,listing->payment);}
             catch(const UnsupportedOffer& error){Error(error);if(const auto* entry=Market::FindEntry(catalog,listing->entry);entry&&entry->kind=="runeword")rejectedCompleted.insert(static_cast<unsigned>(entry->runeword));
-                if(!MarketCompletedNative::Cleanup(items,job.player,stockIndex)){stockFault=true;throw std::runtime_error("Completed offer cleanup failed; Market is blocked.");}
+                if(!MarketCompletedNative::Cleanup(items,job.player,stockIndex,&state)){stockFault=true;throw std::runtime_error("Completed offer cleanup failed; Market is blocked.");}
                 if(error.completedBackend){DisableCompletedOffers(state);status=output.status="CompletedUnavailable";}
                 world=ReadItems(job.player,Items::ContainerBit(Items::ItemContainer::Inventory)|Items::ContainerBit(Items::ItemContainer::CustomPage));const auto id=listing->entry;Market::RetireUnsupported(state,catalog,id);replace=true;break;}
         }else if(job.mode==Mode::Own) {const auto listing=std::find_if(state.listings.begin(),state.listings.end(),[&](const auto& l){return l.id==row.id;});if(const auto* item=SaleInput(world,*listing))row.item=*item;}
-        if(MarketDisplay::JewelSprite(row.icon,row.item.code))row.graphic=Graphic(row.item);
-        if(!Unidentified(row.item))CapturePreview(row);
+        if(row.item.handle&&MarketDisplay::JewelSprite(row.icon,row.item.code))row.graphic=Graphic(row.item);
+        if(row.tooltip.empty()&&!row.randomJewels&&!Unidentified(row.item))CapturePreview(row);
+        if(job.mode==Mode::Buy){const auto listing=std::find_if(state.listings.begin(),state.listings.end(),[&](const auto& l){return l.id==row.id;});if(listing!=state.listings.end())SaveSnapshot(*listing,row);}
     }
     if(replace){if(attempt>=63)throw std::runtime_error("Too many unsupported Market templates; no incomplete stock was displayed.");Market::Advance(state,catalog,settings,now);continue;}
     // Persist the clock on cadence/other changes, avoiding a write for every UI poll.
-    auto compare=state;compare.lastTime=Market::ParseState(before,catalog).lastTime;
+    ObserveWatches(state,job.character);
+    if(output.rows.empty()&&output.status=="Ready")output.status=job.mode==Mode::History?"NoHistory":job.mode==Mode::Watch?"NoSaved":"Ready";
     if(!temporary.Clear())throw std::runtime_error("Temporary Market stock could not be removed.");
+    CompactMarketState(job.player,state,job.character,world,true);
+    auto compare=state;compare.lastTime=Market::ParseState(before,catalog).lastTime;
     if(Market::Serialize(compare)!=before||!std::filesystem::exists(path))Market::Save(path,state);
-    QueueEscrowMirror(world);QueueSaleNotices(state,job.character,job.hardcore);StartSales();Publish(std::move(output));break;
+    QueueEscrowMirror(world);QueueSaleNotices(state,job.character,job.hardcore);QueueWatchNotices(state,job.character);StartSales();Publish(std::move(output));break;
     }
 }
 void __cdecl Work(const PluginContext*,void*) noexcept {
     std::deque<Job> work;{std::lock_guard lock(workMutex);work.swap(jobs);scheduled.store(false);}
     for(const auto& job:work) {
         if(job.game!=generation.load()||job.session!=epoch.load()||!installed.load()||!opened.load()||!gameActive.load()||!offline||!offline()||!InRange()){busy.store(false);continue;}
-        try {Process(job);}catch(const std::exception& error){Error(error);PublishFailure(job);}catch(...){owner->LogError("Curator Market: unexpected action failure; retained ledger/escrow must be checked before retrying.");PublishFailure(job);}
+        try {Process(job);}catch(const TradeFailure& error){Error(error);PublishFailure(job,error.key,error.detail);}catch(const std::exception& error){Error(error);PublishFailure(job);}catch(...){owner->LogError("Curator Market: unexpected action failure; retained ledger/escrow must be checked before retrying.");PublishFailure(job);}
         busy.store(false);
     }
 }
-bool Queue(std::string action={},std::string ask={}) {
+bool Queue(std::string action={},std::string ask={},bool background=false) {
     if(stockFault.load()||!IsOpen()||!InRange())return false;
     if(busy.exchange(true)){if(action.empty())refreshPending=true;return false;}
     refreshPending=false;
@@ -652,7 +798,8 @@ bool Queue(std::string action={},std::string ask={}) {
     ItemHandle held{};const auto cursor=inventory->getCursorItem(owner,player,&held);
     if(cursor!=Inventory::Result::Success&&cursor!=Inventory::Result::NotFound)return fail("Curator Market: the cursor could not be checked; no trade was queued.");
     if(held){busy.store(false);View output;output.game=generation.load();output.session=epoch.load();output.mode=mode;output.status="Cursor";Publish(std::move(output));return false;}
-    Job job{generation.load(),epoch.load(),player,mode,pageNumber,qualityFilter,Market::Lower(search),std::move(action),std::move(ask),character,hardcore,selected};
+    Job job{generation.load(),epoch.load(),player,mode,pageNumber,qualityFilter,search,std::move(action),std::move(ask),character,hardcore,selected};
+    job.background=background;
     {std::lock_guard lock(workMutex);if(jobs.size()>=4){busy.store(false);return false;}jobs.push_back(std::move(job));}
     if(!scheduled.exchange(true)&&threads->runOnGameThread(owner,Work,nullptr)!=Threads::Result::Success){std::lock_guard lock(workMutex);jobs.clear();scheduled.store(false);return fail("Curator Market: the game-thread request could not be scheduled; no trade was executed.");}return true;
 }
@@ -670,26 +817,33 @@ void PriceFields() {
     With("ask",[&](auto handle){widgets->setWidgetEnabled(owner,handle,mode==Mode::Sell);widgets->setWidgetVisible(owner,handle,mode==Mode::Sell);});
     With("payment",[&](auto handle){widgets->setWidgetVisible(owner,handle,mode!=Mode::Sell);});
     SetText("payment",hasSelection?selected.price:"");
-    SetText("action_label",L(mode==Mode::Buy?"Buy":mode==Mode::Sell?"List":hasSelection&&(selected.status=="sold"||selected.status=="claiming")?"Collect":"Cancel"));
-    With("action",[&](auto handle){widgets->setTooltipText(owner,handle,L(mode==Mode::Buy?"Buy":mode==Mode::Sell?"List":hasSelection&&(selected.status=="sold"||selected.status=="claiming")?"Collect":"Cancel"));});
+    const auto* action=mode==Mode::Buy?"Buy":mode==Mode::Sell?"List":mode==Mode::Watch?"UseSearch":mode==Mode::History?"History":hasSelection&&(selected.status=="sold"||selected.status=="claiming")?"Collect":"Cancel";
+    SetText("action_label",L(action));With("action",[&](auto handle){widgets->setTooltipText(owner,handle,L(action));});
+    const bool secondary=mode==Mode::Buy||mode==Mode::Watch;
+    With("secondary",[&](auto handle){widgets->setWidgetVisible(owner,handle,secondary);widgets->setWidgetEnabled(owner,handle,!busy.load()&&(mode==Mode::Buy||hasSelection));widgets->setTooltipText(owner,handle,L(mode==Mode::Watch?"RemoveSearch":"SaveSearch"));});
+    With("secondary_label",[&](auto handle){widgets->setWidgetVisible(owner,handle,secondary);});SetText("secondary_label",L(mode==Mode::Watch?"RemoveSearch":"SaveSearch"));
     Enabled("action",hasSelection&&selected.action&&!busy.load());
 }
-void ClearSelection() {hasSelection=false;With("ask",[&](auto h){widgets->clearInputText(owner,h);});PriceFields();}
+#include "market_hover.h"
+void ClearSelection() {hasSelection=false;{std::lock_guard lock(viewMutex);view.failed=false;}With("ask",[&](auto h){widgets->clearInputText(owner,h);});PriceFields();}
 bool tooltipRanges{};
 bool ReadRangeHeld() noexcept {
     DWORD process{};const auto window=GetForegroundWindow();
     return window&&GetWindowThreadProcessId(window,&process)&&process==GetCurrentProcessId()&&(GetKeyState(VK_CONTROL)&0x8000)!=0;
 }
 bool (*rangeHeld)() noexcept=ReadRangeHeld;
+#include "market_comparison.h"
 void __cdecl Render(const PluginContext*,void*) noexcept {
     try {View current;{std::lock_guard lock(viewMutex);current=view;}if(current.game!=generation.load()||current.session!=epoch.load()||!IsOpen())return;
         if(current.mode!=mode)return;
         tooltipRanges=rangeHeld();
         if(hasSelection){const auto currentRow=std::find_if(current.rows.begin(),current.rows.end(),[&](const auto& row){return mode==Mode::Sell?Fingerprint(row.item)==Fingerprint(selected.item):row.id==selected.id;});if(currentRow==current.rows.end())hasSelection=false;else selected=*currentRow;}
-        pageNumber=current.page;SetText("page",std::string(L("Page"))+" "+std::to_string(current.page+1)+" / "+std::to_string(current.pages));SetText("mode",L(hardcore?"Hardcore":"Softcore"));SetText("status",L(current.status));
+        pageNumber=current.page;SetText("page",std::string(L("Page"))+" "+std::to_string(current.page+1)+" / "+std::to_string(current.pages));SetText("mode",L(hardcore?"Hardcore":"Softcore"));SetText("status",StatusText(current.status,current.detail));
+        With("status",[&](auto handle){const auto text=StatusText(current.status,current.detail);widgets->setTooltipText(owner,handle,text.c_str());});
         Enabled("previous",current.page>0);Enabled("next",current.page+1<current.pages);
-        for(const auto& tab:std::array<std::pair<const char*,Mode>,3>{{{"buy",Mode::Buy},{"sell",Mode::Sell},{"own",Mode::Own}}})
+        for(const auto& tab:std::array<std::pair<const char*,Mode>,5>{{{"buy",Mode::Buy},{"sell",Mode::Sell},{"own",Mode::Own},{"history",Mode::History},{"watch",Mode::Watch}}}){
             With(std::string(tab.first)+"_active",[&](auto handle){widgets->setWidgetVisible(owner,handle,tab.second==current.mode);});
+            SetText(std::string(tab.first)+"_label",L(tab.second==Mode::Buy?"Buy":tab.second==Mode::Sell?"Sell":tab.second==Mode::Own?"MyListings":tab.second==Mode::History?"History":"SavedSearches"));}
         for(unsigned i=0;i<8;++i) {
             const auto at=static_cast<std::size_t>(current.page)*8+i;const auto suffix=std::to_string(i);const bool has=at<current.rows.size();
             for(const auto* status:{"sold","expired"})With("edge"+suffix+"_"+status,[&](auto handle){widgets->setWidgetVisible(owner,handle,has&&current.mode==Mode::Own&&(current.rows[at].status==status||(std::string_view(status)=="sold"&&current.rows[at].status=="claiming")));});
@@ -699,29 +853,35 @@ void __cdecl Render(const PluginContext*,void*) noexcept {
             With("selected"+suffix,[&](auto handle){widgets->setWidgetVisible(owner,handle,has&&hasSelection&&(mode==Mode::Sell?Fingerprint(current.rows[at].item)==Fingerprint(selected.item):current.rows[at].id==selected.id));});
             With("row"+suffix,[&](auto handle){widgets->setTooltipText(owner,handle,"");});if(!has)continue;
             auto& row=current.rows[at];std::string formatted;
+            if(row.randomJewels)formatted=MarketDisplay::Tag('0')+RandomJewelLabel();
+            else if(!row.tooltip.empty())formatted=MarketDisplay::Tag(row.nameColor?row.nameColor:'0')+row.tooltip;
+            else {
             if(Unidentified(row.item))formatted=MarketDisplay::Tag('0')+L("Unidentified");
             else if(row.previewValid&&row.item.quality==Items::Quality::Superior)formatted=SuperiorTooltip(row,tooltipRanges,i);
-            else if(row.previewValid){std::array<char,16384> tooltip{};auto preview=row.preview;preview.flags=tooltipRanges?Items::ItemPreviewShowStatRanges:0;preview.statCount=static_cast<unsigned>(row.previewStats.size());preview.stats=row.previewStats.data();
-                if(items->getItemPreviewTooltip(owner,&preview,tooltip.data(),static_cast<unsigned>(tooltip.size()),nullptr)==Items::Result::Success)formatted=MarketDisplay::Tooltip(tooltip.data());}
+            else if(row.previewValid)formatted=OrdinaryTooltip(row,tooltipRanges,i);
             if(tooltipRanges&&row.previewValid&&!formatted.empty())formatted=SplashTooltip(row,std::move(formatted),i);
             if(!tooltipRanges&&row.previewValid&&!formatted.empty())formatted=ExactDamageTooltip(row,std::move(formatted),i);
+            if(row.previewValid&&!formatted.empty())formatted=LayeredTooltip(row,std::move(formatted),i);
             // Buy rows retain snapshots, never live handles. A reused native unit ID
             // must not resolve an old stock handle to a different inventory item.
             if(formatted.empty()&&current.mode!=Mode::Buy&&row.item.handle){Items::ItemInfo live{};live.structSize=Items::ItemInfoSize;
                 if(items->getItemInfo(owner,row.item.handle,&live)==Items::Result::Success&&Fingerprint(live)==Fingerprint(row.item)){
                     std::array<char,16384> tooltip{};if(items->getItemTooltip(owner,row.item.handle,tooltip.data(),static_cast<unsigned>(tooltip.size()),nullptr)==Items::Result::Success)formatted=MarketDisplay::Tooltip(tooltip.data());}}
-            char nativeColor=formatted.empty()?'\0':MarketDisplay::NameColor(formatted);
+            }
+            char nativeColor=row.nameColor?row.nameColor:formatted.empty()?'\0':MarketDisplay::NameColor(formatted);
             if(const auto kind=categories.find(row.item.code);kind!=categories.end()&&kind->second.rune)nativeColor='8';
-            if(!formatted.empty()){const auto nativeName=MarketDisplay::Name(formatted);if(!nativeName.empty())row.name=nativeName;}
+            if(!formatted.empty()&&row.tooltip.empty()){const auto nativeName=MarketDisplay::Name(formatted);if(!nativeName.empty())row.name=nativeName;}
             const char* color=nativeColor=='1'?"_red":nativeColor=='2'?"_set":nativeColor=='3'?"_magic":nativeColor=='4'?"_unique":nativeColor=='5'?"_gray":nativeColor=='8'?"_crafted":nativeColor=='9'?"_rare":nativeColor=='0'?"":row.item.quality==Items::Quality::Unique?"_unique":row.item.quality==Items::Quality::Set?"_set":row.item.quality==Items::Quality::Magic?"_magic":row.item.quality==Items::Quality::Rare?"_rare":"";
             SetText("name"+suffix+color,RowTitle(row));With("name"+suffix+color,[&](auto handle){widgets->setWidgetVisible(owner,handle,true);});SetText("condition"+suffix,row.condition);SetText("price"+suffix,row.price);SetText("state"+suffix,L(row.status));
             if(!row.icon.empty())With("icon"+suffix,[&](auto handle){const Widgets::Rect box{MarketAssets::IconX,MarketAssets::IconY+static_cast<int>(i)*MarketAssets::RowStep,MarketAssets::IconWidth,MarketAssets::IconHeight};const auto icon=MarketDisplay::Icon(row.icon,row.item.code,row.graphic);if(!icon.empty()&&widgets->setImageSprite(owner,handle,icon.c_str(),&box)==Widgets::Result::Success)widgets->setWidgetVisible(owner,handle,true);});
+            formatted=QuantityTooltip(row,std::move(formatted));
+            if(row.previewValid)formatted=DurabilityTooltip(row,std::move(formatted));
             if(!formatted.empty())With("row"+suffix,[&](auto handle){widgets->setTooltipText(owner,handle,formatted.c_str());});
-            {std::lock_guard lock(viewMutex);if(view.game==current.game&&view.session==current.session&&view.mode==current.mode&&at<view.rows.size()&&view.rows[at].id==row.id){view.rows[at].name=row.name;
+            {std::lock_guard lock(viewMutex);if(view.game==current.game&&view.session==current.session&&view.mode==current.mode&&at<view.rows.size()&&view.rows[at].id==row.id){view.rows[at].name=row.name;view.rows[at].tooltipText=formatted;
                 if(hasSelection&&(mode==Mode::Sell?Fingerprint(row.item)==Fingerprint(selected.item):row.id==selected.id))selected.name=row.name;}}
 
         }
-        PriceFields();
+        PriceFields();HoverHelp::Update(true);EquipmentCompare::SuppressCurrent();
     }catch(...){owner->LogWarn("Curator Market: its UI could not refresh; reopen the panel.");}
 }
 void ShowLoadingView() {
@@ -732,12 +892,12 @@ void ShowLoadingView() {
     Render(owner,nullptr);
 }
 void Close() {
-    TextInput::Invalidate();ScrapRuntime::Cursor::stopInput();
+    EquipmentCompare::Reset();TextInput::Invalidate();ScrapRuntime::Cursor::stopInput();
     if(panels&&panel)panels->closePanel(owner,panel);opened.store(false);marketInteractionNpc.store(0);epoch.fetch_add(1);busy.store(false);hasSelection=false;
 }
 void __cdecl Monitor(const PluginContext*,void* token) noexcept {
     if(reinterpret_cast<std::uintptr_t>(token)!=epoch.load())return;
-    try {if(!IsOpen()||!InRange()){Close();return;}TextInput::Tick();if(rangeHeld()!=tooltipRanges)Render(owner,nullptr);if((refreshPending.load()&&!busy.load())||GetTickCount64()>=nextPoll){nextPoll=GetTickCount64()+5000;Queue();}
+    try {if(!IsOpen()||!InRange()){Close();return;}TextInput::Tick();HoverHelp::Update();if(rangeHeld()!=tooltipRanges)Render(owner,nullptr);if((refreshPending.load()&&!busy.load())||GetTickCount64()>=nextPoll){nextPoll=GetTickCount64()+5000;Queue({}, {},true);}
         threads->runOnUiThread(owner,Monitor,token);
     }catch(...){Close();}
 }
@@ -782,7 +942,7 @@ SharedEvents::UiMessageAction __cdecl Message(const PluginContext*,const SharedE
     if(!input&&!dropdown&&(!event->text||std::string_view(event->target)!="PanelManager"||std::string_view(event->command)!="OpenPanel"||!std::string_view(event->text).starts_with(prefix)))return Action::Continue;
     if(!IsOpen())return Action::Consume;
     try {const std::string command=input?"Search":dropdown?"Quality":std::string(event->text).substr(prefix.size());
-        if(command=="Buy"||command=="Sell"||command=="Own") {TextInput::Invalidate();mode=command=="Buy"?Mode::Buy:command=="Sell"?Mode::Sell:Mode::Own;pageNumber=0;ClearSelection();Queue();}
+        if(command=="Buy"||command=="Sell"||command=="Own"||command=="History"||command=="Watch") {TextInput::Invalidate();mode=command=="Buy"?Mode::Buy:command=="Sell"?Mode::Sell:command=="Own"?Mode::Own:command=="History"?Mode::History:Mode::Watch;pageNumber=0;ClearSelection();Queue();}
         else if(command=="FocusSearch"||command=="FocusAsk") {if(command=="FocusSearch"||mode==Mode::Sell)RequestFocus(command=="FocusSearch"?"search":"ask");}
         else if(command=="Search") {With("search",[&](auto h){std::array<char,512> value{};if(widgets->getInputText(owner,h,value.data(),static_cast<unsigned>(value.size()),nullptr)==Widgets::Result::Success)search=value.data();});pageNumber=0;ClearSelection();Queue();}
         else if(command=="Quality") {unsigned index=UINT32_MAX;
@@ -791,7 +951,13 @@ SharedEvents::UiMessageAction __cdecl Message(const PluginContext*,const SharedE
         else if(command=="Previous"||command=="Next") {if(command=="Previous"){if(pageNumber)--pageNumber;}else ++pageNumber;ClearSelection();Queue();}
         else if(command.starts_with("Row/")) {const auto index=static_cast<unsigned>(std::stoul(command.substr(4)));View current;{std::lock_guard lock(viewMutex);current=view;}if(current.game!=generation.load()||current.session!=epoch.load()||current.mode!=mode)return Action::Consume;const auto at=static_cast<std::size_t>(current.page)*8+index;
             if(index<8&&at<current.rows.size()){selected=current.rows[at];hasSelection=true;SetText("selection",selected.name);With("ask",[&](auto h){widgets->setInputText(owner,h,selected.price.c_str());});Render(owner,nullptr);}}
-        else if(command=="Action"&&hasSelection&&!busy.load()) {std::string asking;With("ask",[&](auto h){std::array<char,1024> value{};if(widgets->getInputText(owner,h,value.data(),static_cast<unsigned>(value.size()),nullptr)==Widgets::Result::Success)asking=value.data();});
+        else if(command=="Secondary"&&!busy.load()) {if(mode==Mode::Buy){if(Queue("savewatch"))SetText("status",L("Working"));}
+            else if(mode==Mode::Watch&&hasSelection){if(Queue("removewatch"))SetText("status",L("Working"));}}
+        else if(command=="Action"&&hasSelection&&selected.action&&!busy.load()) {
+            if(mode==Mode::Watch){const auto saved=selected;TextInput::Invalidate();mode=Mode::Buy;search=saved.query;qualityFilter=saved.filter;pageNumber=0;ClearSelection();
+                With("search",[&](auto h){widgets->setInputText(owner,h,search.c_str());});With("quality",[&](auto h){widgets->setDropdownSelection(owner,h,qualityFilter);});Queue();return Action::Consume;}
+            if(mode==Mode::History)return Action::Consume;
+            std::string asking;With("ask",[&](auto h){std::array<char,1024> value{};if(widgets->getInputText(owner,h,value.data(),static_cast<unsigned>(value.size()),nullptr)==Widgets::Result::Success)asking=value.data();});
             if(mode==Mode::Sell)try{Market::ParsePayment(catalog,asking);}catch(const std::exception& error){Error(error);SetText("status",L("InvalidPrice"));return Action::Consume;}
             if(Queue(mode==Mode::Buy?"buy":mode==Mode::Sell?"list":"claim",asking)){Enabled("action",false);SetText("status",L("Working"));}}
     }catch(const std::exception& error){Error(error);SetText("status",L("Failed"));}
@@ -823,20 +989,25 @@ bool Initialize(const PluginContext* context,const std::filesystem::path& packag
         completedDefinitions=MarketCompleted::Read(package,definitions);
         superiorRanges=MarketDisplay::ReadSuperiorRanges(package);
         splashRanges=MarketDisplay::ReadSplashRanges(package);
+        layeredStats=MarketDisplay::ReadLayeredStats(package);
         traits=MarketTraits::Read(package,definitions);
         eligibility=MarketEligibility::Read(package,definitions);
         generationRules=MarketGeneration::Read(package,definitions);
         for(const auto& guard:Native::ScrapGuards)if(!context->CheckExpectedBytes(guard.rva,guard.bytes.data(),static_cast<unsigned>(guard.bytes.size())))throw std::runtime_error("Market client inventory page routing witnesses do not match this host.");
         ScrapRuntime::marketPlacement.store(RouteEscrow);
         if(context->QueryService(&inventory)!=ServiceQueryResult::Success||!HasInventoryServiceField(inventory,InventoryServiceRequiredSize)||!inventory->getLocalPlayer||!inventory->registerPlayerPage||!inventory->configurePlayerPage||!inventory->getPlayerPageConfigurationInfo||!inventory->forEachInventoryItem||!inventory->getCursorItem
-            ||context->QueryService(&items)!=ServiceQueryResult::Success||!HasItemServiceField(items,ItemServicePreviewTooltipFieldEnd)||!items->editNativeItem||!items->createItem||!items->destroyItem||!items->getItemInfo||!items->getItemDetails||!items->getItemTooltip||!items->getItemPreviewTooltip||!items->executeTransaction||!items->executeExistingItemTransaction
+            ||context->QueryService(&items)!=ServiceQueryResult::Success||!HasItemServiceField(items,ItemServicePreviewTooltipFieldEnd)||!items->editNativeItem||!items->editItem||!items->createItem||!items->destroyItem||!items->getItemInfo||!items->getItemDetails||!items->getItemTooltip||!items->getItemPreviewTooltip||!items->executeTransaction||!items->executeExistingItemTransaction
             ||context->QueryService(&panels)!=ServiceQueryResult::Success||!HasPanelServiceField(panels,PanelServiceRequiredSize)||!panels->registerPanel||!panels->openPanel||!panels->closePanel||!panels->getPanelInfo
-            ||!HasWidgetServiceField(widgets,WidgetServiceSetWidgetEventMessageFieldEnd)||!widgets->getInputText||!widgets->setInputText||!widgets->clearInputText||!widgets->focusWidget||!widgets->setWidgetEventMessage||!widgets->getDropdownSelection||!widgets->setDropdownSelection||!widgets->setTooltipText||!widgets->setImageSprite||!widgets->releaseHandle)throw std::runtime_error("Market requires inventory, escrow, item details, tooltips and native panel/input/dropdown services.");
-        if(context->QueryService(&itemRules)!=ServiceQueryResult::Success||!HasGameRuleServiceField(itemRules,GameRuleServiceRequiredSize)||!itemRules->getMaxSockets)throw std::runtime_error("Market requires current item socket rules.");
+            ||!HasWidgetServiceField(widgets,WidgetServiceGetWidgetScreenRectFieldEnd)||!widgets->getWidgetScreenRect||!widgets->getWidgetState||!HasWidgetServiceField(widgets,WidgetServiceSetWidgetEventMessageFieldEnd)||!widgets->getInputText||!widgets->setInputText||!widgets->clearInputText||!widgets->focusWidget||!widgets->setWidgetEventMessage||!widgets->getDropdownSelection||!widgets->setDropdownSelection||!widgets->setTooltipText||!widgets->setImageSprite||!widgets->releaseHandle)throw std::runtime_error("Market requires inventory, escrow, item details, tooltips and native panel/input/dropdown services.");
+        if(context->QueryService(&itemRules)!=ServiceQueryResult::Success||!HasGameRuleServiceField(itemRules,GameRuleServiceRequiredSize)||!itemRules->getMaxSockets||!itemRules->getTotalMaxStack)throw std::runtime_error("Market requires current item socket and stack rules.");
         if(context->QueryService(&saleChat)!=ServiceQueryResult::Success||!HasChatCommandServiceField(saleChat,ChatCommandServicePostLocalLineFieldEnd)||!saleChat->postLocalLine||!threads->runOnGameThread){saleChat=nullptr;context->LogWarn("Curator Market: local sale notifications are unavailable; My Listings remains available.");}
         if(!MarketCompletedNative::Initialize(context,items,completedDefinitions))context->LogWarn("Curator Market: completed stock is unavailable because its native construction witnesses or required services could not be validated.");
         const ResourceService* resources{};const SharedEventService* events{};
         if(context->QueryService(&resources)!=ServiceQueryResult::Success||!resources->registerResource||context->QueryService(&events)!=ServiceQueryResult::Success||!events->registerUiMessageListener)throw std::runtime_error("Market UI resource/message services are unavailable.");
+        const auto strings=Resource(1115);
+        const Resources::ResourceRegistration translations{.structSize=Resources::ResourceRegistrationSize,.path="data/local/lng/strings/d2rloader/madmike-town-vendor/market.json",.bytes=strings.data(),.byteCount=strings.size()};
+        Resources::RegistrationHandle translationHandle{};
+        if(strings.empty()||resources->registerResource(context,&translations,&translationHandle)!=Resources::Result::Success)throw std::runtime_error("Market translations could not be registered.");
         for(const auto* path:{"data/global/ui/layouts/madmike-town-vendor/Markethd.json","data/global/ui/layouts/controller/madmike-town-vendor/Markethd.json"}) {
             const Resources::ResourceRegistration request{.structSize=Resources::ResourceRegistrationSize,.path=path,.bytes=MarketAssets::Hd,.byteCount=sizeof(MarketAssets::Hd)-1};Resources::RegistrationHandle handle{};
             if(resources->registerResource(context,&request,&handle)!=Resources::Result::Success)throw std::runtime_error("Market layout registration failed.");
@@ -851,6 +1022,8 @@ bool Initialize(const PluginContext* context,const std::filesystem::path& packag
         const SharedEvents::UiMessageListener listener{.structSize=SharedEvents::UiMessageListenerSize,.callback=Message};SharedEvents::ListenerHandle handle{};
         TextInput::validated=true;for(const auto& guard:Native::MarketInputGuards)
             if(!context->CheckExpectedBytes(guard.rva,guard.bytes.data(),static_cast<unsigned>(guard.bytes.size())))TextInput::validated=false;
+        HoverHelp::Initialize(context);
+        EquipmentCompare::Initialize(context,package,definitions);
         ScrapRuntime::Cursor::marketTextMessage=TextInput::Message;
         if(!TextInput::validated)context->LogWarn("Curator Market: character input is disabled because its native input helper does not match this host.");
         if(!TextInput::RegisterKeys(context))throw std::runtime_error("Market needs the loader's keyboard listener service for native text entry.");

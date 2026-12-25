@@ -20,6 +20,7 @@ class Rules:
         code=e['code'];b=self.bases.get(code)
         if b is None:return ['unknown_base']
         item=self.items[code];q=e['quality'];why=[];chosen=[];n=None
+        if q==6 and 'jewl' in item.types and len(e['prefixes'])+len(e['suffixes'])>4:why.append('rare_jewel_affix_limit')
         t=self.types[b['type']]
         if q<=3 and t.get('Magic')=='1' or q>=4 and t.get('Normal')=='1' or q==6 and t.get('Rare')!='1':why.append('quality_item_type')
         if q in self.named:

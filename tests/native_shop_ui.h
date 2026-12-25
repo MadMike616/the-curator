@@ -27,11 +27,20 @@ inline void Run(void*) {
  missingPanel=true;queued=nullptr;ApplyCaptions(owner,nullptr);Check(queued&&captionsPending.load(),"late panel creation retains one queued retry");missingPanel=false;
  missingTabs=true;queued=nullptr;ApplyCaptions(owner,nullptr);Check(queued&&captionsPending.load(),"late tab creation retains the retry");missingTabs=false;queued(owner,nullptr);
  Check(labels==std::array<std::string,4>{"Runes/Gems","Gear","","Misc"}&&captionsApplied.load(),"configured production categories are shown for the Curator");
- Check(!states[0].visible&&!states[1].enabled&&rects[0].width==0,"unsupported native repair/refresh controls have no visible hit areas");
+ Check(!states[0].visible&&!states[0].enabled&&!states[1].visible&&!states[1].enabled&&rects[0].width==0&&rects[1].height==0,"Curator suppresses native refresh rendering and hitboxes while retaining original dimensions");
+ // Simulate the loader restoring visible/active flags after our callback.
+ states={{{true,true,false},{true,true,false}}};queued(owner,nullptr);
+ Check(rects[0].width==0&&rects[1].height==0&&!states[1].enabled,"loader re-enabling a control cannot revive its hitbox under the stock switch");
  *At<unsigned*>(0x2a486a4)=0;queued=nullptr;ApplyCaptions(owner,nullptr);Check(queued&&captionsPending.load()&&!captionsApplied.load(),"rejected transaction keeps retrying after leaving normal shop mode");
  *At<unsigned*>(0x2a486a4)=2;queued(owner,nullptr);Check(captionsApplied.load()&&labels[0]=="Runes/Gems","categories return without reopening the shop");
- *At<unsigned*>(0x2a4875c)=gheed.id;states={{{true,true,false},{false,false,false}}};rects[1]={234,1277,110,110};queued(owner,nullptr);
- Check(labels==std::array<std::string,4>{"Armor","Weapons","Weapons","Misc"}&&!captionsApplied.load(),"other vendors retain their own captions");Check(states[0].visible&&!states[1].visible&&rects[1].x==234,"other vendors retain freshly configured native controls");
+ labels={"Armor","Weapons","Weapons","Misc"};*At<unsigned*>(0x2a4875c)=gheed.id;states={{{true,true,false},{false,false,false}}};rects[1]={234,1277,120,0};queued(owner,nullptr);
+ Check(labels==std::array<std::string,4>{"Armor","Weapons","Weapons","Misc"}&&!captionsApplied.load(),"other vendors retain their own captions");Check(states[0].visible&&states[1].visible&&rects[0].width==110&&rects[1].height==110&&rects[1].width==120&&rects[1].x==234,"another vendor restores the suppressed control without changing newly configured geometry");
+ *At<unsigned*>(0x2a4875c)=merchant.id;states={{{true,true,false},{true,true,false}}};rects={{{169,1277,110,110},{169,1277,110,110}}};ApplyCaptions(owner,nullptr);
+ Check(!states[0].visible&&!states[1].enabled,"reopening Curator hides both refresh controls again");
+ labels={"Armor","Weapons","","Misc"};*At<unsigned*>(0x2a4875c)=gheed.id;rects[1]={300,1270,120,105};states[1]={true,false,false};const auto foreignLookups=lookups;ApplyCaptions(owner,nullptr);
+ Check(states[0].visible&&states[0].enabled&&states[1].visible&&!states[1].enabled&&rects[0].width==110&&rects[1].height==105&&rects[1].width==120,"fresh native geometry and disabled state supersede the Curator snapshot when changing shops");
+ Check(lookups>foreignLookups&&labels==std::array<std::string,4>{"Armor","Weapons","","Misc"},"restoring refresh state never rewrites another vendor captions");
+ labels={"","Weapons","","Misc"};ApplyCaptions(owner,nullptr);Check(labels==std::array<std::string,4>{"","Weapons","","Misc"},"Akara-style tab captions cannot inherit a Curator or Gheed snapshot");
  gameActive=false;ApplyCaptions(owner,nullptr);Check(!captionsPending.load(),"UI retries end when the game closes");gameActive=true;
  *At<unsigned*>(0x2a4875c)=0;const auto before=lookups;ApplyCaptions(owner,nullptr);Check(lookups==before&&captionsPending.load(),"inactive shop skips SDK widget lookups while maintaining lifecycle retry");
  widgets=nullptr;queued=nullptr;*At<unsigned*>(0x2a4875c)=merchant.id;

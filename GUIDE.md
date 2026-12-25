@@ -2,9 +2,25 @@
 
 ## 1. Services and intended use
 
+Market's generated prices use a different item for their main payment. The sold item may appear only as one small top-up worth at most a quarter of the payment. Existing circular generated prices are repaired the next time Market opens; player-entered prices and payments awaiting collection are preserved.
+
+Rune/key material packs normally contain 2–12 items. Eligible non-gem packs have a 25% chance to contain 20, 30 or 40, with at most two large non-gem packs in current stock. Those larger sizes require a modeled per-item value of at most 0.1 Ist. Gems use the separate 70% quantity and grade weights described below. **Random Jewels** packs are crafting ingredients: a random assortment of magic and rare jewels using legal affixes from the active mod. Higher-value affixes are allowed only when their actual native rolls meet strict junk-value limits; fixed useful bonuses are excluded. Useful rolls are discarded before the pack is offered. Both qualities must be supported by the mod before these packs appear. One such pack is included in fresh stock when eligible; additional ones occur occasionally.
+
+Rare jewel offers have at most four affixes, with at most three prefixes or suffixes. Older six-affix templates remain only as non-offerable ledger identities so the Market can withdraw their packs without losing other listings. Supported Rare singles receive a stock slot independently of the size of the Magic catalog.
+
+Charged skills, triggered skills and other encoded skill modifiers are rendered from captured native stat layers. Their preview example rolls are replaced with actual modifier lines, preserving localized names and the item header. If those values cannot be verified, the synthetic tooltip stays hidden. This correction does not change item properties. Before purchase, resolved charged-skill source definitions also bound the number of physical charge rolls for each spell. Optional `skills.txt` and `automagic.txt` sources let this check account for named skill parameters and custom inherent bonuses; unresolved custom sources skip this additional bound rather than reject a legitimate item. Existing base, quality and affix checks still apply.
+
+Each member is a real separate item, with independently generated and saved native rolls. The listing count is the quantity delivered; its price covers the entire lot. Hovering a Random Jewels pack shows only "Random Jewels", without revealing an individual jewel or its stats, including while Ctrl is held. Reopening or reloading preserves every member's template and actual seeds. The complete pack and payment move in one atomic trade; the asking-price generator reserves enough of the 64-operation transaction limit for delivery. Insufficient inventory space rejects the whole purchase. This update changes only NPC offer policy and compatible ledger fields; back up Market state with saves before downgrading to an older plugin.
+
 The Curator is an independent NPC beside each town stash. Its `.curator` file selects Shop, Salvage and Market separately. Disabling Shop removes the Trade option and its stock tabs; disabling Salvage or Market removes that service. The NPC uses an isolated Dark Wanderer appearance whose own ambient music and vocal events are removed.
 
 **Trade is primarily a place for a mod author to sell mod-specific items without adding them to another NPC's stock.** It uses the game's native gold purchase transaction. Market is a separate barter economy using configured currencies. Salvage converts real items into configured rewards. Supported play is offline expansion play, including the supported expansion banks exposed by the loader. This is not a network trading service.
+
+The Creatorâ€™s **Alternate inventory gold price** applies to every item in the Alternate stock profile. Use **0** for normal native prices or **1** for a one-gold test inventory. The Main inventory, Market barter prices, repair prices and other merchants are unaffected. This optional `alternate_gold_price` integer (0â€“2,000,000,000) belongs to `[town-vendor]` inside the `.curator` definitions. It is omitted by default; the supplied file still disables Shop.
+
+Trade accepts purchases. Ctrl-selling from your inventory and dropping an item into the Curator's stock are refused before native sale processing starts. Use **Market â†’ Sell** to list your items. Normal inventory pickup/placement and sales at other merchants remain available. This protection also works when Salvage and Market are disabled.
+
+If the optional Transmog plugin is enabled and provides its compatible panel service, the dialog also includes **Transmog**. Select it to close the conversation and open Transmog's normal appearance panel. There is no `.curator` setting or extra installation file for this row. It stays hidden if Transmog is missing, disabled, incompatible, or cannot preview in the current game. Older Transmog builds without the panel service continue to use their keyboard shortcut.
 
 ## 2. Install into a mod
 
@@ -158,7 +174,7 @@ Saves preserve unrelated TOML sections and the user's `[iht] exclude` choice. Th
 
 ## 5. Optional Shop stock for mod creators
 
-Enable Shop, choose one to four distinct category names, and add codes from the target mod's catalog. Each stock entry selects code, category, copies and quality. Supported qualities are Normal (2), Magic (4), Rare (6) and Unique (7). Limits are 128 entries, 100 copies per entry and 400 copies total; each tab must fit its native grid. A category name uses 1–32 UTF-8 bytes.
+Enable Shop, choose one to four distinct category names, and add codes from the target mod's catalog. Each stock entry selects code, category, copies and quality. Supported qualities are Normal (2), Magic (4), Rare (6) and Unique (7). Limits are 128 entries, 100 copies per entry and 400 copies total; each tab must fit its native grid. A category name uses 1â€“32 UTF-8 bytes.
 
 Example stock draft:
 
@@ -180,13 +196,13 @@ quantity = 1
 quality = 2
 ```
 
-Replace the example codes with real mod-specific codes. The mod must define those items first; this plugin does not create item table definitions. The native transaction determines gold price and purchase rules. Configured stock remains available through the normal permanent-stock mechanism. There is one stock list, no testing stock switch and no one-gold override. Separate town identities keep stock independent. Other vendors retain their native behavior.
+Replace the example codes with real mod-specific codes. The mod must define those items first; this plugin does not create item table definitions. The native transaction determines gold price and purchase rules. Configured stock remains available through the normal permanent-stock mechanism. There is one main stock list and an optional alternate list; both use normal native prices. Separate town identities keep stock independent. Other vendors retain their native behavior.
 
 ## 6. Salvage recipes
 
 The **Salvage** tab contains one recipe list. Select a recipe to see its accepted items and rewards directly. Add, Copy, Remove, Move up and Move down edit that list. Put specific unique/set/other-item recipes above broader recipes such as all Uniques, all Sets or an item category. For every staged item, the runtime checks from top to bottom and uses the **first enabled matching recipe**. A broad recipe placed first will take priority over a specific recipe below it. An unmatched item stays unchanged.
 
-Use **Specific unique / set items…** for exact named inputs. Same-base items are distinguished by identity; same-name variants such as Rainbow Facets can be selected individually. Base-item codes, inherited item categories and quality checkboxes provide general filters. Leaving the general filters empty means any non-quest item, subject to any named selection. Clear the named selection to turn a copied specific recipe into a general one.
+Use **Specific unique / set itemsâ€¦** for exact named inputs. Same-base items are distinguished by identity; same-name variants such as Rainbow Facets can be selected individually. Base-item codes, inherited item categories and quality checkboxes provide general filters. Leaving the general filters empty means any non-quest item, subject to any named selection. Clear the named selection to turn a copied specific recipe into a general one.
 
 Each recipe chooses its rewards in one of three ways: **Each reward separately** checks every reward's chance; **Choose by weight** draws rewards for the chosen number of draws; **Choose from reward groups** uses nested weighted choices and amount chances. These are reward options within the same recipe list. The grouped rewards are visible and editable inline. A larger weight makes a choice more common among its siblings. Amount chances `70, 25, 5` mean relative chances for one, two or three rewards.
 
@@ -241,6 +257,35 @@ Values use configured Ist equivalents. Generated asks use pricing bands, actual 
 
 Finished runewords use enabled recipes and eligible bases from active mod tables. Common bases are favored, but other legal bases can occur. Exact base, sockets, component order and native finished result are checked. Offers reconstruct from retained seeds and pass validation again before payment. Unsupported results are excluded rather than sold as blank bases.
 
+### Saved searches and new-offer alerts
+
+To watch a specific item, enter its displayed name (for example **Healing Touch**) on Buy, optionally choose **Unique**, and press **Save Search**. You can save the watch even when no current offer matches. This watches future matching listings; it does not force the item to roll. Search text matches item/base names and searchable conditions such as ethereal/socket count. Individual modifier values are not searchable.
+
+Open Market once after joining each game to start monitoring that character’s saved watches. You can then close Market and continue playing; local chat alerts continue while that game runs. The watch and accepted-alert receipts persist across Save and Exit/re-entry. Nothing runs while the game is closed.
+
+1. In **Buy**, type what you want to find (for example `Monarch` or `4 sockets`) and optionally choose a dropdown category. A category alone can also be saved.
+2. Click **Save Search** at the lower right, below **Buy**. The saved row appears in **Saved Searches**. The offers already present are treated as seen, so saving does not announce old stock.
+3. Keep playing. When stock refreshes and a new offer matches, a local chat line names the saved search and the number of new matches. The Market panel can be closed.
+4. Open **Saved Searches**, select a row and click **Use Search** to return to Buy with those terms and its category. **Remove Search** deletes the selected watch.
+
+Each character can save twelve searches per Softcore/Hardcore Market ledger, with a combined limit of 128 searches. Searches and accepted alert receipts survive Save and Exit. Alerts are checked during supported offline play; nothing runs while the game is closed. On returning, newly available matching offers can be recognized. Offers can be bought or expire before you inspect them. These alerts do not reserve items.
+
+### Trade history and action messages
+
+NPC buying requests have been removed. Older request records remain readable: unused requests are retired on the next Market update, previous fulfilled events stay in History, and unresolved transaction journals are retained for read-only recovery. No new request consumes items or creates rewards. Existing stock, player listings, searches and payments are preserved.
+
+**History** shows this character's purchases, completed sales and returned items, with a local date/time and quantity/payment. A single **Sold** row is added only after payment collection succeeds, using the collection time. An item waiting for collection remains in **My Listings** and can still trigger the sale chat notification. Failed or unresolved collection attempts create no completed-sale receipt. On upgrading, old Sold/Payment Collected pairs become one Sold receipt; uncollected sales are removed from History without changing their listings or payments.
+
+Names use item-quality colors and rows show item images. Receipt artwork and exact jewel sprites survive reloads, including after collection consumes the sold original; the listing retains appearance before collection for recovery. Older rows recover known artwork from retained offers or item definitions; an unknown old jewel variant is not invented. The ledger retains the latest 200 events across its characters and displays only the current character's entries. Events are recorded from testing.5 onward; the plugin does not invent earlier history. This tab is a record, not another way to collect payment.
+
+Purchase errors identify missing currencies and quantities in the main inventory, expired offers, changed terms, failed delivery or pending recovery. Keep enough space for every item in a pack. Failed actions preserve the displayed list; hover the status message to read long details. Pending recovery is not a request to pay again. Preserve the ledger and matching saves if a pending transaction cannot be resolved.
+
+Hover a tab, search/payment field, category dropdown, populated listing, page arrow or action button for a short explanation in the bottom line below Payment. The line above it retains action results and errors. **Buy** and **Save Search** are stacked on the right, with Buy above Save Search.
+
+Help distinguishes the asking-price field, listing an item and receiving a sale's payment. Help follows the game's actual hovered control and its parent widgets inside Market. It does not estimate hover hitboxes from window size, resolution or Windows scaling.
+
+Curator hides refresh controls and shows its own stock switch when Alternate stock contains items. It changes tab captions only in its own open Trade shop; other merchants retain their native controls and captions. The Curator's stock contents still come from the mod's configured `.curator` file.
+
 ### Refresh and offline progression
 
 | Setting | Default | Meaning |
@@ -292,3 +337,53 @@ Use the generated catalog as the exact authoring reference. It contains version,
 - **Rollback:** close game/loader and restore matching backed-up data, `.curator`, Market state and saves. Removing this plugin does not return escrow or convert save formats. Collect/cancel listings and empty Salvage first when possible. Preserve other plugins' files/settings.
 
 Support reports should include plugin version, loader/game build, relevant errors, included services and reproducible steps. Keep private saves and local unlock keys out of public issues.
+
+## Optional second Shop inventory
+
+In the Creator, open **Merchant stock**. Choose **Main stock** or **Alternate stock** in the **Stock profile** box, then add the items for that inventory. Both use the same category names. Save changes and restart D2RLoader. When Alternate stock contains items, the Curator shows a stock-switch button at the bottom left of Trade. Click it to change between the two inventories. Each new game starts on Main stock. Native gold prices apply unless an Alternate inventory gold price is configured.
+
+Leave Alternate stock empty for a single inventory. The shipped example still omits Shop entirely and contains no alternate inventory or test items. Other town merchants keep their refresh buttons; the Curator uses the switch when a second inventory is configured.
+
+For a hand-written curator document, add `[[alternate-stock]]` entries with the same `code`, `category`, optional `quality` and optional `quantity` fields as `[[stock]]`. Each inventory has its own 128-entry / 400-copy limit. The Creator's file export includes both inventories. This does not add another Salvage rule list or another Market.
+
+Generated equipment on Market Buy is fully repaired before its preview is captured and before purchase delivery, including ethereal gear and completed runewords. Current durability equals its actual maximum; maximum durability, rolls, item identity and sockets are preserved. Player-owned items in My Listings/escrow are not repaired. Market equipment tooltips include the captured remaining and maximum durability. Items without durability and indestructible items do not receive a wear counter. Random Jewels pack hover remains just Random Jewels. Unchanged visible offers reuse session-scoped value snapshots; purchases always use the saved native identity and normal transaction checks.
+
+### Weapon quantities, native durability and Perfect Rolls
+
+Stackable weapons such as throwing knives and javelins show the native localized quantity line with current and maximum values. Generated Buy weapons are filled to the game’s total stack maximum, including increased-stack-size modifiers. The exact full quantity is saved with the offer’s seed identity and reconstructed before purchase. Sell/My Listings show actual player-owned quantities; they are not refilled. Throwing weapons use their quantity counter instead of displaying hidden internal wear.
+
+Durability comes from the native ItemInfo calculation, not an independent base-durability estimate. In the active example data, Silver-edged Axe has base 35; ethereal base durability is floor(35/2)+1 = 18, and 14% increased maximum durability adds floor(18*14/100) = 2, yielding 20. A 15% roll also rounds to 20, so the Perfect Rolls badge must inspect the actual percentage stat. The dur% property’s native function 13 is now handled explicitly. Poleaxe base 65 gives ethereal 33 before other modifiers. Repair fills the native maximum; it does not overwrite that maximum with the nonethereal base number.
+
+### Gem mix and listing order
+
+Among eligible gem listings, approximately 70% use quantities 20, 30 or 40 and 30% use ordinary quantities (including singles). Independently, about 70% of gem listings are Perfect grade and 30% lower grades. Those are long-run weights, not a guarantee for each page. Gem bulk listings are separate from Random Jewels and other materials’ existing large-pack cap. Exact members and quantities remain persisted and trades atomic.
+
+Rare singles retain a reserved slot and have a nominal 10% draw, up from 5%. Buy is ordered by creation time, newest first; ties use the newest listing ID. Ordering applies before pagination and does not reorder My Listings, History or Saved Searches. Offer policy 12 retires only unpaid generated available offers once, then refills stock under the new weights. Player listings, bought items and uncertain transaction journals are retained. Save/ledger backups remain necessary before downgrade.
+
+### Why a normal Hand Axe can suggest one Ral
+
+The active example catalog gives a nonethereal Hand Axe a generic base-item price band of 0.015–0.12 Ist. The model uses its geometric midpoint, about 0.0424 Ist, and the same catalog values Ral at 0.0415 Ist. That produces a one-Ral barter suggestion. It is not the native merchant’s gold price or a price learned from players. Generic base bands can overvalue plain starter gear. The suggestion remains editable; listing an item uses the asking price you enter. This update does not change those price bands or existing player asks.
+
+
+### Plain early-shop gear
+
+The Sell tab leaves its rune recommendation blank for plain nonethereal, unsocketed Normal equipment that appears in ordinary Act I/II vendor stock and uses a normal-tier base of level 1–20 in the active mod tables. This includes items such as a Hand Axe, Cap, Leather Armor or Buckler. Even the smallest rune is not a useful recommendation for those ordinary gold purchases.
+
+Socketed and ethereal bases, Superior/Magic/Rare/Set/Unique/Crafted items, higher tiers/levels, and bases with inherent skill/automod potential keep their existing recommendation policy. Magic-only vendor entries do not classify a base as ordinary stock. Missing stock/tier/level evidence does not remove a recommendation. Buy valuations and catalog bands are retained.
+
+You may still enter an asking price and post the original item. As with other unpriced goods, the Market does not invent a simulated rune buyer. Previously active basic-gear listings stop scheduling such sales; their asking prices and escrow are retained and can be cancelled normally. Already sold listings and payment recovery are preserved. No ledger-format migration or direct configuration/recipe edit is required.
+
+
+### Automatic Market cleanup
+
+Market compacts old records during normal Market updates after transaction recovery and verified cleanup of temporary generated stock. Expired generated offers can be discarded once their owned stock is gone. Completed purchases, collected sales and returned listings are compacted only for the loaded character after verifying that no matching original remains in Market stock or escrow. Other characters' records wait for their own saves to be loaded. Active listings, sold items awaiting collection, expired originals awaiting return and uncertain reserved/listing/claiming/request journals remain protected regardless of age.
+
+History is independent of the full listing records and keeps its latest 200 receipts and known artwork. Saved searches remain; references to offers that are no longer available are trimmed. IDs are never reused. If cleanup, page ownership, item enumeration or a runeword component cannot be verified, records are retained. The save format and stock policy are unchanged; existing large files compact through normal runtime use. Deployment itself does not rewrite the ledger. Keep matching Market and character/shared-stash backups together.
+
+The 1,024-record and 4 MiB guards remain. Stock refill leaves room for player transaction journals. If protected data fills the remaining capacity, the Market explains that payments or expired items must be collected; My Listings remains accessible for collection and returns. New stock or listings stop safely. Compaction uses the existing atomic save and single rolling `.previous` backup.
+
+### Shift equipment comparison
+
+Hold **Shift** while hovering an equippable item in Buy, Sell or My Listings. Comparison cards show the hovered item's captured description and the current equipment returned by the SDK for the matching native body locations. Rings compare both ring slots. Appropriate two-hand replacements and Barbarian/Assassin dual-wield slots can show two equipped items. The equipped descriptions come from native item tooltips, including their real modifiers and durability. Ctrl range display continues to work independently.
+
+Comparison boxes use the native game font and tooltip size, fit their text, and retain translucent backgrounds and thin gray borders. The hovered item anchors above its row when it fits, otherwise below; equipped items appear to its right with a Currently Equipped footer. The hovered item's placement depends on its own size, moving left only if needed to fit the comparison. Two equipped cards can stack on the right when there is too little horizontal room. A taller equipped card can move upward independently to stay on screen. The display has no interactive controls. Releasing Shift, leaving the row or closing Market restores the normal tooltip. It does not equip, move, create or edit an item and retains no live equipment handles between callbacks. Non-equippable items and Random Jewels packs keep their normal hover. The optional feature requires the host's SDK equipment lookup, native widget and frame callback services; if these or native text measurements are unavailable, ordinary Market behavior remains. A comparison that cannot fit on screen also leaves ordinary hover available. User testing must confirm presentation and the current weapon set after switching weapons.

@@ -14,9 +14,11 @@ inline constexpr unsigned MaxStockEntries=128;
 struct StockEntry {std::uint32_t code{};unsigned quantity{1};unsigned category{};int quality{2};};
 struct StockSettings {
     bool enabled{true};
+    int alternateGoldPrice{}; // Zero preserves native pricing.
     bool hasShop{true},hasSalvage{true},hasMarket{};
     std::vector<std::string> categories{"Runes/Gems","Gear","Misc"};
-    std::vector<StockEntry> entries;
+    std::vector<StockEntry> entries,alternateEntries;
+    const std::vector<StockEntry>& Stock(unsigned profile) const noexcept {return profile?alternateEntries:entries;}
 };
 inline unsigned CategoryPage(unsigned category,unsigned count) noexcept {
     return count==3&&category==2?3:category;
@@ -51,6 +53,11 @@ inline bool ParseStockSettings(std::string_view text,StockSettings& output,std::
             if(!enabled.is_boolean()||!value) {error="[town-vendor].enabled must be true or false.";return false;}
             settings.enabled=*value;
         }
+        if(const auto price=document["town-vendor"]["alternate_gold_price"];price) {
+            const auto value=price.value<std::int64_t>();
+            if(!price.is_integer()||!value||*value<0||*value>2000000000) {error="Alternate gold price must be an integer from 0 to 2000000000 (0 uses native prices).";return false;}
+            settings.alternateGoldPrice=static_cast<int>(*value);
+        }
         if(const auto exclude=document["iht"]["exclude"];exclude&&!exclude.is_boolean()) {
             error="[iht].exclude must be true or false.";return false;
         }
@@ -67,11 +74,11 @@ inline bool ParseStockSettings(std::string_view text,StockSettings& output,std::
                 settings.categories.push_back(*name);
             }
         }
-        for(unsigned profile=0;profile<1u;++profile) {
-          if(const auto stock=document["stock"];stock) {
+        for(unsigned profile=0;profile<2u;++profile) {
+          if(const auto stock=document[profile?"alternate-stock":"stock"];stock) {
             const auto* values=stock.as_array();
             if(!values||values->size()>MaxStockEntries) {error="stock must be an array of at most 128 item tables.";return false;}
-            auto& destination=settings.entries;
+            auto& destination=profile?settings.alternateEntries:settings.entries;
             destination.clear();unsigned total=0;
             for(const auto& node:*values) {
                 const auto* row=node.as_table();
@@ -106,8 +113,8 @@ inline bool ParseStockSettings(std::string_view text,StockSettings& output,std::
             }
           }
         }
-        if(!settings.hasShop){settings.entries.clear();}
-        for(const auto* entries:{&settings.entries})for(const auto& entry:*entries)
+        if(!settings.hasShop){settings.entries.clear();settings.alternateEntries.clear();}
+        for(const auto* entries:{&settings.entries,&settings.alternateEntries})for(const auto& entry:*entries)
             if(entry.category>=settings.categories.size()) {error="Custom categories need matching stock entries.";return false;}
         output=std::move(settings);error.clear();return true;
     } catch(const toml::parse_error& exception) {

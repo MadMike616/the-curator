@@ -23,8 +23,8 @@ CONFIG_NAME = PLUGIN_ID + '.toml'
 NAME_KEY = 'MadMikeTestMerchantName'
 LANGUAGES = ('enUS','zhTW','deDE','esES','frFR','itIT','koKR','plPL','esMX','jaJP','ptBR','ruRU','zhCN')
 QUALITIES = {1:'Inferior',2:'Normal',3:'Superior',4:'Magic',5:'Set',6:'Rare',7:'Unique',8:'Crafted'}
-STOCK_PROFILES = ('stock',)
-PROFILE_NAMES = {'stock':'Mod stock'}
+STOCK_PROFILES = ('stock','alternate-stock')
+PROFILE_NAMES = {'stock':'Main stock','alternate-stock':'Alternate stock'}
 EDITION = 'public'
 STOCK_QUALITIES = {k:QUALITIES[k] for k in (2,4,6,7)}
 
@@ -134,11 +134,12 @@ def percentage(value,label):
 
 def validate(model: dict, catalog: dict[str,CatalogItem]) -> list[str]:
     categories=model['categories'];warnings=[]
+    integer(model.get('alternate_gold_price',0),0,2000000000,'Alternate gold price')
     if not 1<=len(categories)<=4 or len(set(categories))!=len(categories):raise ValueError('Define one to four different category names.')
     if any(not isinstance(n,str) or not n.strip() or len(n.encode('utf-8'))>32 for n in categories):
         raise ValueError('Category names must contain 1–32 UTF-8 bytes.')
     for profile in STOCK_PROFILES:
-        entries=model[profile]
+        entries=model.get(profile,[])
         if len(entries)>128:raise ValueError(f'{profile}: at most 128 item entries are supported.')
         total=0;area={n:0 for n in categories}
         for entry in entries:
@@ -218,6 +219,7 @@ def model_from(document: dict) -> dict:
     defaults=[]
     shop=document.get('features',{}).get('shop',True)
     return {'categories':deepcopy(document.get('town-vendor',{}).get('categories',['Runes/Gems','Gear','Misc'])),
+            'alternate_gold_price':document.get('town-vendor',{}).get('alternate_gold_price',0),
             **{profile:deepcopy(document.get(profile,defaults if profile=='stock' and shop else [])) for profile in STOCK_PROFILES},
             'scrap':deepcopy(document.get('scrap',{'enabled':False,'rules':[]}))}
 
@@ -392,13 +394,17 @@ def update_config(raw: bytes,model: dict) -> bytes:
                 if not model[profile]:lines=patch_assignment(lines,profile,'[]',newline)
         if path==('town-vendor',):
             has_town=True;lines=patch_assignment(lines,'categories',value_text(model['categories']),newline)
+            if model.get('alternate_gold_price',0) or 'alternate_gold_price' in before.get('town-vendor',{}):
+                lines=patch_assignment(lines,'alternate_gold_price',value_text(model.get('alternate_gold_price',0)),newline)
         kept.extend(lines)
     output=''.join(kept)
     if output and not output.endswith('\n'):output+=newline
     if not has_town:output+=newline+'[town-vendor]'+newline+'categories = '+value_text(model['categories'])+newline
+    if not has_town and model.get('alternate_gold_price',0):output+='alternate_gold_price = '+value_text(model['alternate_gold_price'])+newline
     output+=render_owned(model,newline)
     after=tomllib.loads(output);expected=deepcopy(before)
     expected.setdefault('town-vendor',{})['categories']=deepcopy(model['categories'])
+    if model.get('alternate_gold_price',0) or 'alternate_gold_price' in before.get('town-vendor',{}):expected['town-vendor']['alternate_gold_price']=model.get('alternate_gold_price',0)
     for key in (*STOCK_PROFILES,'scrap'):expected[key]=deepcopy(model[key])
     expected['scrap'].setdefault('enabled',False)
     if after!=expected:raise ValueError('Save would alter settings outside the merchant editor fields.')
@@ -416,11 +422,13 @@ def compact_config(raw: bytes) -> bytes:
         if path and path[0] in owned:continue
         if not path:
             for key in owned:lines=patch_assignment(lines,key,None,newline)
-        if path==('town-vendor',):lines=patch_assignment(lines,'categories',None,newline)
+        if path==('town-vendor',):
+            for key in ('categories','alternate_gold_price'):lines=patch_assignment(lines,key,None,newline)
         kept.extend(lines)
     output=''.join(kept);expected=deepcopy(before)
     for key in owned:expected.pop(key,None)
-    if 'town-vendor' in expected:expected['town-vendor'].pop('categories',None)
+    if 'town-vendor' in expected:
+        for key in ('categories','alternate_gold_price'):expected['town-vendor'].pop(key,None)
     if tomllib.loads(output)!=expected:raise ValueError('Compacting would alter unrelated configuration or IHT metadata.')
     return bom+output.encode('utf-8')
 

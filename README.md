@@ -4,9 +4,16 @@ A configurable town merchant, Salvage service and persistent barter Market for o
 
 The Curator appears beside the stash in every town. Mod authors choose its services in one `.curator` file:
 
-- **Trade:** an optional native shop for mod-specific items, with one to four stock tabs and normal gold prices.
+- **Trade:** an optional native shop for mod-specific items, with one to four stock tabs, normal gold prices and an optional fixed Alternate-inventory price. Ctrl-selling and dropping items into the Curator's stock are refused; use Market for selling. The Curator hides refresh controls and uses its own switch when an alternate inventory is configured. Other merchants keep their native refresh controls.
 - **Salvage:** one list of recipes, checked from top to bottom. Specific items can precede general categories, with fixed rewards or weighted reward groups and an independent saved inventory page.
-- **Market:** rotating item offers, finished runewords, rune/gem/key packs, and player listings with persistent escrow, sale notifications and payments to collect.
+- **Market:** rotating item offers, finished runewords, rune/gem/key packs, and player listings with persistent escrow, sale notifications and payments to collect. Generated Buy equipment is fully repaired before preview and delivery, including ethereal gear; stackable weapons also receive their native full quantity, including stack-size bonuses. Buy shows newest listings first.
+- Save searches for chat alerts about new matching offers and review completed trades with item colors and images. History records a sale once its payment is collected. Hover Market controls for short explanations below the payment field; transaction errors remain visible.
+- Rare jewel offers follow the four-affix limit. Supported Rare singles have their own stock selection, and charged-skill tooltips show captured rolls without extra preview spell levels.
+- Market records compact automatically after safe recovery/stock cleanup. Pending items and payments are retained; History keeps 200 receipts.
+- Hold **Shift** over an equippable Market item to show currently equipped items in matching slots on its right, using native-font, text-fitted translucent tooltips with thin gray borders.
+- Plain normal equipment sold by early town vendors has no automatic rune recommendation in Sell; you can enter your own asking price.
+- About 70% of gem listings use 20-, 30- or 40-item packs; independently, about 70% are Perfect gems. Other cheap materials can occasionally appear in those large packs. **Random Jewels** packs contain an assortment of inexpensive magic and rare jewels; native rolls and every member's identity persist with the offer.
+- **Transmog:** an extra dialog row appears automatically when a compatible, enabled Transmog plugin provides its panel service. It opens the same appearance panel as Transmog's keyboard shortcut. Transmog remains optional.
 
 The supplied `base.curator` **omits Shop entirely**. It enables Salvage and Market, includes example grouped Salvage rewards, and uses the accompanying base-game pricing database. It contains no custom mod item codes or mod-specific named prices. Custom mods should compile a matching Market catalog for their modified named items or affix tables.
 
@@ -28,6 +35,10 @@ Select extended saves through D2RLoader after backing up existing saves. The Cur
 
 Market is a local simulation. It does not connect players, real trading sites or an online economy. Price estimates are configurable examples, not live quotes or promises that an item will sell. Preserve Market state together with the mod's character saves when backing up or moving an installation.
 
+## Upgrading to 1.2.0
+
+Close the game and D2RLoader, back up the mod's matching character saves and Curator Market state, then extract the runtime ZIP over the existing installation. Existing `.curator` recipes, settings and Market files are preserved. Generated-offer policies and activity/cleanup records update during normal play; active player listings, uncollected payments and unresolved transactions remain protected. Keep matching pre-upgrade save/state backups if you may downgrade. Creator remains optional.
+
 ## License and credits
 
 [MIT](LICENSE). Dependency and game-asset notices are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Blizzard assets remain subject to their own rights and require an installed game.
@@ -37,3 +48,5 @@ If you redistribute this plugin or a modified version, credit to **MadMike** in 
 ## Changelog
 
 See [CHANGELOG.md](CHANGELOG.md) for release history.
+
+The optional Shop supports Main stock and Alternate stock, selected with its own switch button. See [the guide](GUIDE.md#optional-second-shop-inventory). The shipped example continues to omit Shop and test inventories.

@@ -255,7 +255,11 @@ class Editor(ttk.Frame):
         ttk.Label(bar,text='Category').pack(side='left');self.category=tk.StringVar(value=self.model['categories'][0])
         self.category_box=ttk.Combobox(bar,textvariable=self.category,values=self.model['categories'],state='readonly',width=15);self.category_box.pack(side='left',padx=(10,8))
         for label,action in [('Add',self.add_category),('Rename',self.rename_category),('Remove',self.remove_category)]:ttk.Button(bar,text=label,command=action,width=8).pack(side='left',padx=3)
-        panes=ttk.Panedwindow(tab,orient='horizontal');panes.grid(row=2,column=0,sticky='nsew')
+        pricing=ttk.Frame(tab);pricing.grid(row=2,column=0,sticky='ew',pady=(0,10));tab.rowconfigure(2,weight=0);tab.rowconfigure(3,weight=1)
+        ttk.Label(pricing,text='Alternate inventory gold price (0 = normal)').pack(side='left')
+        self.alternate_price=tk.StringVar(value=str(self.model.get('alternate_gold_price',0)))
+        ttk.Entry(pricing,textvariable=self.alternate_price,width=12).pack(side='left',padx=10)
+        panes=ttk.Panedwindow(tab,orient='horizontal');panes.grid(row=3,column=0,sticky='nsew')
         catalog=ttk.Labelframe(panes,text='Available items',padding=10);stock=ttk.Labelframe(panes,text='Items for sale',padding=10)
         panes.add(catalog,weight=1);panes.add(stock,weight=1)
         for panel in (catalog,stock):panel.columnconfigure(0,weight=1);panel.rowconfigure(1,weight=1)
@@ -276,7 +280,7 @@ class Editor(ttk.Frame):
         actions=ttk.Frame(stock);actions.grid(row=2,column=0,sticky='ew',pady=(10,0))
         self.stock_summary=tk.StringVar();ttk.Label(actions,textvariable=self.stock_summary).pack(side='left')
         ttk.Button(actions,text='Remove',command=self.remove_stock).pack(side='right');ttk.Button(actions,text='Edit',command=self.edit_stock).pack(side='right',padx=8)
-        ttk.Label(tab,text='Each category has 100 cells. Item dimensions and native packing limit what fits.',foreground='#555555').grid(row=3,column=0,sticky='w',pady=(10,0))
+        ttk.Label(tab,text='Each category has 100 cells. Item dimensions and native packing limit what fits.',foreground='#555555').grid(row=4,column=0,sticky='w',pady=(10,0))
 
     def change_appearance(self):
         import appearance
@@ -544,6 +548,7 @@ class Editor(ttk.Frame):
         return result
 
     def store_rule(self):
+        price=int(self.alternate_price.get());core.integer(price,0,2000000000,'Alternate gold price');self.model['alternate_gold_price']=price
         self.model['scrap']['enabled']=self.scrap_enabled.get()
         if self.selected_rule is None:return
         rule=self.rule_form()

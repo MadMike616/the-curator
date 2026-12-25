@@ -166992,7 +166992,7 @@ sockets = 0
 prefixes = [969, 952, 1121]
 suffixes = [221, 233, 670]
 icon = "ITEMS/misc/gem/perfect_diamond"
-offerable = true
+offerable = false
 automatic_quote = false
 runeword = -1
 bands = [{ fraction = 0.1, low = 1.4, high = 7.68 }, { fraction = 0.5, low = 1.95, high = 10.7 }, { fraction = 0.9, low = 2.53, high = 13.9 }]
@@ -167012,7 +167012,7 @@ sockets = 0
 prefixes = [1121, 1142, 1068]
 suffixes = [292, 670, 672]
 icon = "ITEMS/misc/gem/perfect_diamond"
-offerable = true
+offerable = false
 automatic_quote = false
 runeword = -1
 bands = [{ fraction = 0.1, low = 0.62, high = 3.41 }, { fraction = 0.5, low = 0.99, high = 5.46 }, { fraction = 0.9, low = 1.41, high = 7.76 }]
@@ -167032,7 +167032,7 @@ sockets = 0
 prefixes = [1121, 1142, 1204]
 suffixes = [670, 672, 674]
 icon = "ITEMS/misc/gem/perfect_diamond"
-offerable = true
+offerable = false
 automatic_quote = false
 runeword = -1
 bands = [{ fraction = 0.1, low = 0.42, high = 2.33 }, { fraction = 0.5, low = 0.64, high = 3.51 }, { fraction = 0.9, low = 0.87, high = 4.79 }]

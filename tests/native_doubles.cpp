@@ -1,4 +1,5 @@
 #include "../src/plugin.cpp"
+#include "../third_party/nlohmann/json.hpp"
 namespace TownVendor {inline constexpr std::array<std::uint32_t,3> StockCodes{0x20313072,0x20323072,0x20333072};}
 #include <iostream>
 #include <cstdlib>
@@ -15,6 +16,8 @@ void* descriptorNodes{};
 bool single=true;
 unsigned idleCalls{},thinkCalls{},interactions{},permanentCalls{};
 bool permanentResult{};
+unsigned priceCalls{};
+int __fastcall NativePrice(void*,void*,unsigned,void*,int,int) noexcept {++priceCalls;return 99328;}
 int purchaseResult{},purchaseDelegations{};
 int __fastcall PurchaseAllowed(void*) noexcept {++purchaseDelegations;return purchaseResult;}
 bool __fastcall Permanent(unsigned char,unsigned char,int,void*) noexcept {++permanentCalls;return permanentResult;}
@@ -32,6 +35,7 @@ void Points(unsigned short px,unsigned short py,unsigned short nx=100,unsigned s
     std::memcpy(playerPath.data()+2,&px,2);std::memcpy(playerPath.data()+6,&py,2);
 }
 void Check(bool,const char*);
+unsigned stockSessionCalls{};void __fastcall StockSession(void*,void*,void*,unsigned char) noexcept {++stockSessionCalls;}
 unsigned walkCalls{},walkSetupCalls{},aiSchedules{},aiDeletes{};
 void __fastcall ScheduleAi(void*,void* unit,int type,unsigned frame,int a,int b,int c) noexcept {Check(unit==&merchant&&type==2&&frame==112&&!a&&!b&&!c,"walking keeps native AI timers scheduled without changing animation mode");++aiSchedules;}
 void __fastcall DeleteAi(void*,void* unit,int type,int flags) noexcept {Check(unit==&merchant&&type==2&&flags==0,"AI scheduling replaces only this NPC think event");++aiDeletes;}bool walkBlocked{},walkPrepared{};TownVendor::WorldPoint walkTarget{};
@@ -145,7 +149,7 @@ MR __cdecl Commit(const D2RL::PluginContext*,D2RL::Mutations::TransactionHandle,
 MR __cdecl Cancel(const D2RL::PluginContext*,D2RL::Mutations::TransactionHandle) noexcept {++cancels;return MR::Success;}
 MR __cdecl Original(const D2RL::PluginContext*,D2RL::Mutations::TransactionHandle,D2RL::Mutations::OperationHandle op,void** p) noexcept {
     const auto rva=inlineRvas.at(static_cast<std::size_t>(op-1));
-    *p=rva==0x3971a0?reinterpret_cast<void*>(Service):rva==0x1147a0?reinterpret_cast<void*>(Build):rva==0x3de0e0?reinterpret_cast<void*>(Descriptors):rva==0x2aab40?reinterpret_cast<void*>(ScrapTests::NativeBind):rva==0x1c87e0?reinterpret_cast<void*>(ScrapTests::NativeClientPlace):rva==0x2c49f0?reinterpret_cast<void*>(ScrapTests::ForeignCell):rva==0x14e990?reinterpret_cast<void*>(ScrapTests::NativeHand):rva==0x38c7d0?reinterpret_cast<void*>(Permanent):rva==0x5c1e80?reinterpret_cast<void*>(Think):nullptr;return MR::Success;
+    *p=rva==0x36f0c0?reinterpret_cast<void*>(NativePrice):rva==0x3971a0?reinterpret_cast<void*>(Service):rva==0x1147a0?reinterpret_cast<void*>(Build):rva==0x3de0e0?reinterpret_cast<void*>(Descriptors):rva==0x2aab40?reinterpret_cast<void*>(ScrapTests::NativeBind):rva==0x1c87e0?reinterpret_cast<void*>(ScrapTests::NativeClientPlace):rva==0x2c49f0?reinterpret_cast<void*>(ScrapTests::ForeignCell):rva==0x14e990?reinterpret_cast<void*>(ScrapTests::NativeHand):rva==0x502f60?reinterpret_cast<void*>(StockSession):rva==0x38c7d0?reinterpret_cast<void*>(Permanent):rva==0x5c1e80?reinterpret_cast<void*>(Think):nullptr;return MR::Success;
 }
 D2RL::DataTables::Result __cdecl GetTable(const D2RL::PluginContext*,D2RL::DataTables::Bank,D2RL::DataTables::TableId,D2RL::DataTables::TableView* view) noexcept {
     view->rows=monsterTable.data();view->rowSize=badLayout?0x200:0x1fc;view->rowCount=1080;view->revision=7;
@@ -165,6 +169,7 @@ D2RL::DataTables::Result __cdecl FindCode(const D2RL::PluginContext*,D2RL::DataT
 #include "native_trade_action.h"
 #include "config_cases.h"
 #include "native_shop_ui.h"
+#include "shop_sales_cases.h"
 #include "native_purchase_cases.h"
 #include "market_graphic_cases.h"
 #include "scrap_cases.h"
@@ -174,7 +179,9 @@ D2RL::DataTables::Result __cdecl FindCode(const D2RL::PluginContext*,D2RL::DataT
 #include "completed_cases.h"
 #include "paths_cases.h"
 #include "market_portable.h"
+#include "transmog_menu_cases.h"
 
+#include "stock_switch_cases.h"
 int main(int argc,char** argv) {
     try {
     using namespace TownVendor;
@@ -184,8 +191,24 @@ int main(int argc,char** argv) {
     owner=&context;
     PortableMarketTests::Run();
     MarketTests::LoadingViewCases();
+    MarketTests::BundleRenderCases();
+    MarketTests::LayeredCases();
+    MarketTests::CommunityCases();
+    MarketTests::HistoryCases();
+    MarketTests::SettlementCases();
+    MarketTests::HoverTests::Run();
+    MarketTests::SnapshotRegression();
+    MarketTests::RepairRegression();
+    MarketTests::SuperiorParserRegression();
+    MarketTests::WeaponQuantityRegression();
+    MarketTests::NewestRowsRegression();
+    MarketTests::CompactionCases();
+    MarketTests::ComparisonCases();
+    if(argc==6&&std::string_view(argv[1])=="--compaction-audit"){MarketTests::CompactionAudit(std::filesystem::path(argv[2]),std::filesystem::path(argv[3]),std::filesystem::path(argv[4]),std::filesystem::path(argv[5]));return 0;}
     if(argc==3&&std::string_view(argv[1])=="--completed"){CompletedTests::Run(std::filesystem::path(argv[2]));std::cout<<checks<<" completed-stock checks passed.\n";return 0;}
     if(argc==4&&std::string_view(argv[1])=="--completed-price-audit"){CompletedTests::Prices(std::filesystem::path(argv[2]),std::filesystem::path(argv[3]));return 0;}
+    if(argc==4&&std::string_view(argv[1])=="--basic-shop-prices"){MarketTests::BasicShopQuoteAudit(std::filesystem::path(argv[2]),std::filesystem::path(argv[3]));return 0;}
+    if(argc==4&&std::string_view(argv[1])=="--jewel-pool"){MarketBulkTests::Audit(std::filesystem::path(argv[2]),std::filesystem::path(argv[3]));return 0;}
     if(argc>1){RecipeFileTests::Run(std::filesystem::path(argv[1]));LotteryTests::Run(std::filesystem::path(argv[1]));MarketTests::Run(std::filesystem::path(argv[1]));CompletedTests::Run(std::filesystem::path(argv[1]));PathTests::Run(std::filesystem::path(argv[1]));}
     NativeTradeTest::Run();
     ConfigTests::Run();
@@ -309,6 +332,7 @@ int main(int argc,char** argv) {
         if(mask&1)expected.push_back("trade");if(mask&2)expected.push_back("Salvage");if(mask&4)expected.push_back("Market");expected.push_back("cancel");
         Check(labels==expected,"the native conversation includes only the selected sections for every combination");
     }
+    TransmogMenuTests::Run();
     stockSettings.hasShop=true;
     ScrapRuntime::ready.store(false);MarketRuntime::ready.store(false);*At<void**>(0x2a487b0)=nullptr;
     std::array<unsigned char,0x110> game{};game[0x106]=2;
@@ -337,10 +361,12 @@ int main(int argc,char** argv) {
     Check(generated==3&&codes==std::vector<std::uint32_t>(StockCodes.begin(),StockCodes.end()),"exact three-token independent stock");
     Check(StorePage(&token)==0xff,"stock generation leaves no shop-page override behind");
     PurchaseCases(game.data());
+    StockSwitchTests::Run(game.data());
     GraphicTests::Run();
     configured.store(false);FillStock(game.data(),&player,&merchant);Check(generated==3,"disabled stock does not generate");
     configured.store(true);single=false;FillStock(game.data(),&player,&merchant);Check(generated==3,"TCP/IP stock does not generate");single=true;
     NativeShopUiTest::Run(game.data());
+    ShopSalesTests::Run();
     const auto before=generation.load();
     D2RL::Lifecycle::GameplayEvent event{};event.structSize=D2RL::Lifecycle::GameplayEventSize;event.kind=D2RL::Lifecycle::GameplayEventKind::GameLeft;
     menuPending.store(true);Gameplay(owner,&event,nullptr);
@@ -375,6 +401,16 @@ int main(int argc,char** argv) {
     mutations.stageBytePatch=Patch;mutations.stageRel32Patch=Rel32;mutations.commit=Commit;mutations.getInlineHookOriginal=Original;mutations.cancelTransaction=Cancel;
     Check(Install(owner,&mutations)&&commits==1&&cancels==0&&staged==16,"eleven production hooks and five owned relays commit together");
     Check(inlineRvas==std::vector<std::uint64_t>{0x3971a0,0x1147a0,0x3de0e0,0x38c7d0,0x5c1e80},"only intended inline targets");
+    {stockSettings.alternateEntries=stockSettings.entries;staged=commits=cancels=relaysStaged=0;inlineRvas.clear();failAt=0;
+    Check(Install(owner,&mutations)&&staged==17&&commits==1&&std::find(inlineRvas.begin(),inlineRvas.end(),0x502f60)!=inlineRvas.end(),"a second configured inventory adds only the guarded native shop-session hook");stockSettings.alternateGoldPrice=1;staged=commits=cancels=relaysStaged=0;inlineRvas.clear();
+    Check(Install(owner,&mutations)&&staged==18&&commits==1&&std::find(inlineRvas.begin(),inlineRvas.end(),0x36f0c0)!=inlineRvas.end(),"explicit alternate pricing guards the shared client/server quote seam in the same transaction");
+    staged=commits=cancels=relaysStaged=0;inlineRvas.clear();failAt=5;Check(!Install(owner,&mutations)&&!commits&&cancels==1,"a price hook conflict cancels installation atomically");
+    stockSettings.alternateEntries.clear();stockSettings.alternateGoldPrice=0;}
+    {const auto priorReady=ShopSales::ready.load();const auto priorPut=ScrapRuntime::nextPut,priorTake=ScrapRuntime::nextTake;const auto priorActivate=ScrapRuntime::nextActivate;
+    ShopSales::ready=true;ScrapRuntime::nextPut=ShopSalesTests::Put;ScrapRuntime::nextTake=ShopSalesTests::Put;ScrapRuntime::nextActivate=ShopSalesTests::Activate;staged=commits=cancels=relaysStaged=0;inlineRvas.clear();failAt=0;
+    Check(Install(owner,&mutations)&&staged==18&&commits==1&&inlineRvas.size()==5,"shop-only configuration installs sale input guards without requiring Salvage or Market");
+    staged=commits=cancels=relaysStaged=0;inlineRvas.clear();failAt=5;Check(!Install(owner,&mutations)&&!commits&&cancels==1,"a shop input-route conflict cancels installation atomically");
+    ShopSales::ready=priorReady;ScrapRuntime::nextPut=priorPut;ScrapRuntime::nextTake=priorTake;ScrapRuntime::nextActivate=priorActivate;}
     {const auto priorMarket=MarketRuntime::ready.load();MarketRuntime::ready=true;staged=commits=cancels=relaysStaged=0;inlineRvas.clear();failAt=0;
     Check(Install(owner,&mutations)&&staged==17&&commits==1&&relaysStaged==5&&std::find(inlineRvas.begin(),inlineRvas.end(),Native::ClientPlaceRva)!=inlineRvas.end(),"Market installs its witnessed client page routing even when Scrap is disabled");MarketRuntime::ready=priorMarket;}
     staged=commits=cancels=relaysStaged=0;inlineRvas.clear();failAt=2;

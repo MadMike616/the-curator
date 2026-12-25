@@ -138,7 +138,7 @@ inline unsigned Build(const ItemService* items,PlayerHandle player,const MarketC
     if(!plan.proof.empty()&&proof!=plan.proof)throw std::runtime_error("Completed offer rolls changed during reconstruction; purchase refused.");
     plan.proof=proof;plan.runeSeeds=std::move(componentSeeds);return plan.staffmods;
 }
-inline bool Cleanup(const ItemService* items,PlayerHandle player,int stockIndex) noexcept {
+inline bool Cleanup(const ItemService* items,PlayerHandle player,int stockIndex,const Market::State* state=nullptr) noexcept {
     bool good=true;
     std::vector<Owned> retained;
     for(const auto& group:owned){Items::ItemInfo root{};root.structSize=Items::ItemInfoSize;const auto status=items->getItemInfo(owner,group.base.handle,&root);
@@ -146,6 +146,8 @@ inline bool Cleanup(const ItemService* items,PlayerHandle player,int stockIndex)
         // may already have been reclaimed during paging; inspect orphaned own
         // components only after root destruction, never after delivery.
         if(status==Items::Result::Success&&(root.container!=Items::ItemContainer::CustomPage||root.inventoryPage!=stockIndex)){if(root.container!=Items::ItemContainer::Inventory){good=false;retained.push_back(group);}continue;}
+        const auto protectedItem=[&](const Items::ItemInfo& item){return state&&Market::ProtectedTemporary(*state,{item.code,static_cast<unsigned>(item.quality),item.generationSeed,item.itemSeed,-1,static_cast<unsigned>(std::max(item.quantity,1))});};
+        if(protectedItem(status==Items::Result::Success?root:group.base)||std::any_of(group.runes.begin(),group.runes.end(),protectedItem)){good=false;retained.push_back(group);continue;}
         if(status==Items::Result::Success){if(root.code!=group.base.code||root.runtimeId!=group.base.runtimeId||root.classId!=group.base.classId||items->destroyItem(owner,player,root.handle,Items::SocketedItemPolicy::DestroyContents)!=Items::Result::Success){good=false;retained.push_back(group);continue;}}
         else if(status!=Items::Result::StaleHandle){good=false;retained.push_back(group);continue;}
         bool orphanFailure=false;

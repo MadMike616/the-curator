@@ -9,14 +9,56 @@ def descendants(node):
         yield c
         yield from descendants(c)
 class Market(unittest.TestCase):
+    def test_comparisons_use_native_translucent_content_fitted_text(self):
+        nodes={c['name']:c for c in descendants(ui.layout())}
+        for i in range(3):
+            card=nodes[f'compare{i}'];self.assertEqual(card['type'],'Widget')
+            self.assertFalse(card['fields']['visible']);self.assertFalse(card['fields']['enabled'])
+            self.assertTrue(card['fields']['ignoreInputMessages'])
+            text=nodes[f'compare_text{i}']['fields']
+            self.assertTrue(text['fitToText'])
+            self.assertEqual(text['style']['fontFace'],'Exocet')
+            self.assertEqual(text['style']['pointSize'],'$TooltipFontSize')
+            self.assertEqual(text['style']['options']['newlineHandling'],'standard')
+            self.assertEqual(nodes[f'compare_fill{i}']['fields']['color'],[0,0,0,.75])
+            for side in ('top','bottom','left','right'):
+                self.assertEqual(nodes[f'compare_{side}{i}']['fields']['color'],[.266,.266,.266,1])
+            self.assertNotIn(f'compare_border{i}',nodes) # No opaque full-area border behind the translucent fill.
+            self.assertTrue(all(c['type'] in ('RectangleWidget','TextBoxWidget') for c in card['children']))
+
     def test_market_panel_controls_and_rows_fit_their_rendered_bounds(self):
         layout=ui.layout();self.assertEqual(layout['name'],'madmike-town-vendor/Market')
         children=list(descendants(layout));by_name={c['name']:c for c in children};self.assertEqual(len(by_name),len(children))
-        for name in ['buy','sell','own','search','quality','ask','action','close','previous','next']:self.assertIn(name,by_name)
+        for name in ['buy','sell','own','history','watch','secondary','search','quality','ask','action','close','previous','next']:self.assertIn(name,by_name)
+        tabs=[by_name[n]['fields']['rect'] for n in ('buy','sell','own','history','watch')]
+        self.assertTrue(all(a['x']+a['width']<=b['x'] for a,b in zip(tabs,tabs[1:])))
+        self.assertLessEqual(tabs[-1]['x']+tabs[-1]['width'],ui.ROW_X+ui.ROW_W)
+        self.assertFalse(any('timer' in n.lower() or 'sort' in n.lower() for n in by_name))
+        self.assertNotIn('requests',by_name)
+        self.assertGreaterEqual(by_name['watch']['fields']['rect']['width'],400)
+        for name in ('buy','sell','own','history','watch'):
+            self.assertEqual(by_name[name]['fields']['rect'],by_name[name+'_border']['fields']['rect'])
+            self.assertEqual(by_name[name]['fields']['rect'],by_name[name+'_active']['fields']['rect'])
+        secondary=by_name['secondary']['fields']['rect']
+        self.assertEqual((secondary['width'],secondary['height']),(360,88))
+        action=by_name['action']['fields']['rect']
+        self.assertEqual(secondary['x'],action['x'])
+        self.assertLessEqual(ui.ROW_Y+7*ui.ROW_STEP+ui.ROW_H,action['y'])
+        self.assertLess(action['y']+action['height'],secondary['y'])
+        self.assertLessEqual(by_name['ask_frame']['fields']['rect']['x']+by_name['ask_frame']['fields']['rect']['width'],secondary['x'])
+        selection=by_name['selection']['fields']['rect']
+        self.assertLessEqual(selection['x']+selection['width'],action['x'])
+        self.assertLess(secondary['y']+secondary['height'],by_name['status']['fields']['rect']['y'])
         for i in range(8):
             box=by_name['row'+str(i)]['fields']['rect'];edge=by_name['edge'+str(i)]['fields']['rect'];self.assertEqual(box,edge)
             self.assertLessEqual(box['x']+box['width'],ui.WIDTH);self.assertLessEqual(box['y']+box['height'],ui.HEIGHT)
             self.assertEqual(by_name['row'+str(i)]['fields']['tooltipStyle'],{'drawBorder':True,'borderColor':'$TooltipBorderColor'})
+            selected=by_name['selected'+str(i)]
+            self.assertEqual(selected['fields']['rect'],box);self.assertFalse(selected['fields']['visible'])
+            self.assertTrue(all(c['type']=='RectangleWidget' for c in selected['children']))
+            self.assertGreater(by_name['selection_fill'+str(i)]['fields']['rect']['width'],box['width']*.95)
+            self.assertGreater(by_name['selection_fill'+str(i)]['fields']['color'][0],by_name['fill'+str(i)]['fields']['color'][0]*3)
+            self.assertLess(layout['children'].index(selected),layout['children'].index(by_name['row'+str(i)]))
             icon=by_name['icon'+str(i)]['fields']['rect'];self.assertEqual(icon,ui.rect(ui.ICON_X,ui.ICON_Y+i*ui.ROW_STEP,ui.ICON_W,ui.ICON_H))
             self.assertLessEqual(box['y'],icon['y']);self.assertLessEqual(icon['y']+icon['height'],box['y']+box['height'])
         self.assertFalse(any(c['type']=='InventoryGridWidget' for c in layout['children']))
@@ -24,7 +66,7 @@ class Market(unittest.TestCase):
         self.assertEqual(by_name['close']['fields']['rect'],{'x':1868,'y':8})
         for name in ('ask','search'):self.assertEqual(by_name[name]['fields']['fontType'],'12ptF')
         self.assertNotIn('onUpdateMessage',by_name['search']['fields']) # Bound by the public widget message service after each open.
-        for name in ('buy','sell','own','action'):self.assertTrue(by_name[name]['fields']['filename'])
+        for name in ('action',):self.assertTrue(by_name[name]['fields']['filename'])
         self.assertEqual(by_name['quality']['type'],'DropdownListWidget')
         self.assertEqual(len(by_name['quality']['fields']['states']),12)
         self.assertEqual(by_name['quality']['fields']['states'][-1],'@d2r:MadMikeMarketMiscellaneous')
@@ -38,9 +80,9 @@ class Market(unittest.TestCase):
             self.assertGreaterEqual(r['x'],frame['x']+30);self.assertLessEqual(r['x']+r['width'],frame['x']+frame['width']-30)
             self.assertNotIn('focus_'+name,by_name) # Native input receives mouse placement directly.
         self.assertEqual(by_name['payment']['fields']['rect'],by_name['ask']['fields']['rect'])
-        self.assertIn('pager_frame',by_name);self.assertLessEqual(by_name['hint']['fields']['rect']['y']+by_name['hint']['fields']['rect']['height'],1545)
-        for name in ('buy_active','sell_active','own_active'):
-            self.assertEqual(by_name[name]['type'],'ButtonWidget');self.assertEqual(by_name[name]['fields']['normalFrame'],1)
+        self.assertIn('pager_frame',by_name);self.assertLessEqual(by_name['hint']['fields']['rect']['y']+by_name['hint']['fields']['rect']['height'],1555)
+        for name in ('buy_active','sell_active','own_active','history_active','watch_active'):
+            self.assertEqual(by_name[name]['type'],'RectangleWidget')
         self.assertEqual(by_name['name0_unique']['fields']['style']['fontColor'],'$FontColorGold')
         self.assertTrue(by_name['previous']['fields']['filename'].endswith('Stash_LeftArrow'));self.assertTrue(by_name['next']['fields']['filename'].endswith('Stash_RightArrow'))
         pager=by_name['pager_frame']['fields']['rect'];self.assertLess(pager['y']+pager['height']*pager['scale'],by_name['ask_frame']['fields']['rect']['y']-10)
@@ -65,12 +107,17 @@ class Market(unittest.TestCase):
         self.assertFalse(json.loads(timeline)['timelines']['neutral']['animationEvents'])
 
     def test_all_market_strings_cover_thirteen_languages(self):
-        strings=rows();self.assertEqual(len(strings),50);self.assertEqual(len({r['Key'] for r in strings}),50)
+        strings=rows();self.assertEqual(len(strings),107);self.assertEqual(len({r['Key'] for r in strings}),107)
+        self.assertIn('MadMikeMarketRandomJewels',{r['Key'] for r in strings})
         for row in strings:self.assertTrue(all(isinstance(row.get(lang),str) and row[lang] for lang in LANGUAGES))
         notice=next(r for r in strings if r['Key']=='MadMikeMarketSaleNotification')
         for lang in LANGUAGES:
             self.assertEqual(notice[lang].count('{item}'),1)
             self.assertLess(len(notice[lang].replace('{item}','').encode('utf-8')),256)
+        for suffix,placeholders in [('WatchNotification',('{item}','{count}')),('MissingPayment',('{items}',)),('MissingRequest',('{items}',))]:
+            value=next(r for r in strings if r['Key']=='MadMikeMarket'+suffix)
+            for lang in LANGUAGES:
+                for token in placeholders:self.assertEqual(value[lang].count(token),1)
         root=ui.layout()
         for c in root['children']:
             value=c['fields'].get('text','')

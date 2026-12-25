@@ -14,6 +14,9 @@ D2RL_PLUGIN_MANIFEST_RESOURCE_ID RCDATA { D2RL_PLUGIN_RESOURCE_DWORD(D2RL_PLUGIN
 1114 RCDATA "../resources/curator_strings.json"
 1115 RCDATA "../resources/market-strings.json"
 1116 RCDATA "../resources/setup-strings.json"
+1117 RCDATA "../resources/stock-strings.json"
+1118 RCDATA "question-button.sprite"
+1119 RCDATA "question-button.lowend.sprite"
 D2RL_PLUGIN_CONFIG_RESOURCE_ID RCDATA "../config/madmike-town-vendor.toml"
 VS_VERSION_INFO VERSIONINFO
  FILEVERSION TOWN_VENDOR_FILE_VERSION

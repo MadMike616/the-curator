@@ -18,14 +18,15 @@ struct StoreLock {
 };
 inline State Load(const std::filesystem::path& path,const Catalog& definitions) {
     if(!std::filesystem::exists(path)){State state;std::random_device random;state.seed=(static_cast<std::uint64_t>(random())<<32)^random();return state;}
-    const auto bytes=RecipeFile::Bytes(path,4*1024*1024+40);
+    const auto bytes=RecipeFile::Bytes(path,MaxStateBytes+40);
     if(bytes.size()<40||std::memcmp(bytes.data(),"CMMKT01\n",8))throw std::runtime_error("Unsupported or damaged Market state. The original file was retained.");
     const auto body=std::span(bytes).subspan(40);const auto hash=RecipeFile::Hash(body);
     if(std::memcmp(hash.data(),bytes.data()+8,32))throw std::runtime_error("Market checksum failed. The original file and previous backup were retained.");
     return ParseState(std::string_view(reinterpret_cast<const char*>(body.data()),body.size()),definitions);
 }
 inline void Save(const std::filesystem::path& path,const State& state) {
-    const auto text=Serialize(state);if(text.size()>4*1024*1024)throw std::runtime_error("Market state limit exceeded.");
+    if(state.listings.size()>MaxListingRecords)throw std::runtime_error("Market record capacity reached; collect payments or return expired listings.");
+    const auto text=Serialize(state);if(text.size()>MaxStateBytes)throw std::runtime_error("Market state limit exceeded.");
     const auto body=std::span(reinterpret_cast<const unsigned char*>(text.data()),text.size());const auto hash=RecipeFile::Hash(body);
     std::vector<unsigned char> data(40+text.size());std::memcpy(data.data(),"CMMKT01\n",8);std::memcpy(data.data()+8,hash.data(),32);std::memcpy(data.data()+40,text.data(),text.size());
     std::filesystem::create_directories(path.parent_path());auto temporary=path;temporary+=L".tmp";

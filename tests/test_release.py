@@ -15,8 +15,8 @@ class ReleaseTests(unittest.TestCase):
         cls.catalog=cls.book['market-catalog'];cls.items=files.validate_book(cls.book)
     def test_feature_sections_and_no_shop(self):
         self.assertEqual(self.book['features'],dict(shop=False,salvage=True,market=True))
-        for key in ('stock','town-vendor'):self.assertNotIn(key,self.book)
-        self.assertEqual(core.STOCK_PROFILES,('stock',))
+        for key in ('stock','alternate-stock','town-vendor'):self.assertNotIn(key,self.book)
+        self.assertEqual(core.STOCK_PROFILES,('stock','alternate-stock'))
     def test_premade_public_roundtrip(self):
         self.assertFalse(files.inspect(self.raw)[0]);self.assertEqual(files.decode(files.encode(self.book)[0])[0],self.book)
     def test_encrypted_roundtrip_and_wrong_password(self):

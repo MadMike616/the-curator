@@ -46,6 +46,31 @@ inline NumericLine AnalyzeLine(std::string_view text) {
 }
 inline std::vector<std::string> Lines(std::string_view text) {std::vector<std::string> lines;std::istringstream input{std::string(text)};std::string line;while(std::getline(input,line))lines.push_back(std::move(line));return lines;}
 inline std::string JoinLines(const std::vector<std::string>& lines) {std::string result;for(const auto& line:lines){if(!result.empty())result+='\n';result+=line;}return result;}
+// Compare localized native printf labels with actual numeric tooltip lines.
+// This keeps durability among base attributes without matching English text or
+// mistaking a blue magic property for the item's defense/damage header.
+inline std::string FormatSkeleton(std::string_view format) {
+    auto plain=Plain(std::string(format));std::string result;
+    for(std::size_t i=0;i<plain.size();){
+        if(plain[i]!='%'){result+=plain[i++];continue;}
+        if(i+1<plain.size()&&plain[i+1]=='%'){result+='%';i+=2;continue;}
+        auto end=i+1;while(end<plain.size()&&std::string_view("0123456789$-+ .hl").find(plain[end])!=std::string_view::npos)++end;
+        if(end<plain.size()&&std::string_view("diu").find(plain[end])!=std::string_view::npos){result+='#';i=end+1;}
+        else result+=plain[i++];
+    }return result;
+}
+inline std::string PlaceDurability(std::string text,std::string line,const std::vector<std::string>& combatFormats,std::string_view durabilityFormat) {
+    auto lines=Lines(text);std::size_t at=0;
+    const auto wear=FormatSkeleton(durabilityFormat);
+    for(std::size_t i=1;i<lines.size();++i){
+        const auto value=AnalyzeLine(lines[i]);
+        if(value.leading!='0'||!value.count)continue;
+        if(!wear.empty()&&value.skeleton==wear)return text; // A native counter already exists.
+        for(const auto& format:combatFormats)if(!format.empty()&&value.skeleton==FormatSkeleton(format)){at=i+1;break;}
+    }
+    if(!at)return text; // Unknown native attribute layout: do not invent its order.
+    lines.insert(lines.begin()+at,Tag('0')+line);return JoinLines(lines);
+}
 inline std::string NumericPrefix(std::string_view text) {
     auto plain=Plain(std::string(text));auto at=plain.find_first_of("0123456789");if(at&&at!=std::string::npos&&plain[at-1]=='(')--at;return at==std::string::npos?std::string{}:plain.substr(0,at);
 }

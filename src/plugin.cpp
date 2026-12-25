@@ -28,6 +28,9 @@ using DescriptorFn=void(__fastcall*)(unsigned char,void*) noexcept;
 using StorePageFn=unsigned char(__fastcall*)(void*) noexcept;
 using ClassFn=int(__fastcall*)(void*,const char*,unsigned) noexcept;
 using FreeGridFn=int(__fastcall*)(void*,void*,int,int*,int*,unsigned char) noexcept;
+using SessionFn=void(__fastcall*)(void*,void*,void*,unsigned char) noexcept;
+using ClearStockFn=void(__fastcall*)(void*,void*,void*) noexcept;
+using SendShopFn=void(__fastcall*)(unsigned char,unsigned,unsigned) noexcept;
 using PermanentFn=bool(__fastcall*)(unsigned char,unsigned char,int,void*) noexcept;
 using NpcThinkFn=void(__fastcall*)(void*,void*,void*) noexcept;
 using InteractCountFn=std::uintptr_t(__fastcall*)(void*,int) noexcept;
@@ -63,10 +66,13 @@ StorePageFn originalStorePage{};
 ClassFn originalClass{};
 FreeGridFn originalFreeGrid{};
 StockSettings stockSettings;
+std::atomic_uint activeProfile{};
+std::array<std::atomic_uint,5> generatedProfile;
+std::atomic<SessionFn> originalSession{};
+ClearStockFn clearStock{};SendShopFn sendShopCommand{};
+namespace StockSwitch {void Update(bool) noexcept;void Reset() noexcept;}
 std::atomic_bool gameActive{};
-struct SuppressedRefresh {bool captured{},hasRect{};D2RL::Widgets::State state{};D2RL::Widgets::Rect rect{};};
-std::array<SuppressedRefresh,2> suppressedRefresh;
-constexpr std::array<const char*,2> RefreshNames{"button_refresh","D2RLoaderRefreshStock"};
+namespace ShopSales {bool Shortcut(void*,int,int) noexcept;bool Drop(void*) noexcept;}
 std::atomic<NpcThinkFn> originalNpcThink{};
 InteractCountFn interactionCount{};
 IdleFn idleNpc{};
@@ -80,7 +86,8 @@ std::atomic_uint marketInteractionNpc{};
 D2RL::Reimplementations::GetNamespacedStringIdOrDefaultFn stringId{};
 D2RL::Reimplementations::GetNamespacedStringByIdFn stringText{};
 std::array<std::atomic_bool,4> bankReady{};
-std::array<std::array<std::atomic_uint,MaxStockEntries>,4> stockClasses{};
+std::array<std::array<std::atomic_uint,MaxStockEntries>,4> stockClasses{},alternateStockClasses{};
+unsigned StockClass(unsigned bank,unsigned i) noexcept {return activeProfile.load()?alternateStockClasses[bank][i].load():stockClasses[bank][i].load();}
 struct StockPlacement {unsigned itemClass{};unsigned char page{0xff};};
 thread_local StockPlacement stockPlacement;
 struct StockPageScope {
@@ -94,7 +101,6 @@ std::atomic_uint64_t generation{1},pendingGeneration{};
 std::atomic<void*> authoritativeGame{};std::atomic_uint64_t authoritativeGeneration{};
 std::atomic_bool captionsPending{};
 std::atomic_bool captionsApplied{};
-std::array<std::string,4> originalCaptions;
 
 template<class T> T At(std::uintptr_t rva) noexcept {return reinterpret_cast<T>(imageBase+rva);}
 template<class T> bool Read(const void* pointer,std::size_t offset,T& value) noexcept {
@@ -124,9 +130,9 @@ bool __fastcall PermanentStock(unsigned char bank,unsigned char difficulty,int v
     Head head{};
     if(difficulty<=2&&vendor>=0&&MerchantTown(static_cast<unsigned>(vendor))<catalog.npcClasses.size()
         &&Enabled(bank)&&Read(item,0,head)&&head.type==4) {
-        const auto& entries=stockSettings.entries;
+        const auto& entries=stockSettings.Stock(activeProfile.load());
         for(unsigned i=0;i<entries.size();++i)
-            if(stockClasses[bank][i].load()==head.classId)return true;
+            if(StockClass(bank,i)==head.classId)return true;
     }
     if(const auto next=originalPermanent.load(std::memory_order_acquire))return next(bank,difficulty,vendor,item);
     return false;
@@ -213,49 +219,15 @@ void __cdecl ApplyCaptions(const D2RL::PluginContext*,void*) noexcept {
     // alive across that transition and across delayed panel construction.
     if(gameActive.load()&&!captionsPending.exchange(true)
         &&threads->runOnUiThread(owner,ApplyCaptions,nullptr)!=D2RL::Threads::Result::Success)captionsPending.store(false);
-    if((!npc||*At<unsigned*>(0x2a486a4)!=2)&&!captionsApplied.load()
-        &&std::none_of(suppressedRefresh.begin(),suppressedRefresh.end(),[](const auto& saved){return saved.captured;}))return;
-    D2RL::Widgets::WidgetHandle panel{},tabs{};
-    WidgetScope handles;
+    // The VendorPanel is shared with every native merchant. Only set our own
+    // captions while our NPC is active; native configuration owns other shops.
+    StockSwitch::Update(own);
+    if(!own){captionsApplied=false;return;}
+    D2RL::Widgets::WidgetHandle panel{},tabs{};WidgetScope handles;
     if(widgets->findPanel(owner,"VendorPanelLayout",&panel)!=D2RL::Widgets::Result::Success)return;
     handles.Keep(panel);
-    // Other vendors have already run their native/loader configuration. Leave
-    // those freshly configured states alone; restore our snapshot on game exit
-    // or when the shop is closed. No widget pointers are kept across callbacks.
-    for(unsigned i=0;i<RefreshNames.size();++i) {
-        D2RL::Widgets::WidgetHandle refresh{};
-        if(widgets->findWidget(owner,panel,RefreshNames[i],&refresh)!=D2RL::Widgets::Result::Success)continue;
-        handles.Keep(refresh);
-        auto& saved=suppressedRefresh[i];
-        if(own) {
-            if(!saved.captured)saved.captured=widgets->getWidgetState(owner,refresh,&saved.state)==D2RL::Widgets::Result::Success;
-            if(!saved.hasRect)saved.hasRect=widgets->getWidgetRect(owner,refresh,&saved.rect)==D2RL::Widgets::Result::Success;
-            widgets->setWidgetVisible(owner,refresh,false);widgets->setWidgetEnabled(owner,refresh,false);
-            // The loader may restore refresh visibility later in its update.
-            // Empty local bounds also remove the underlying mouse hit area.
-            const D2RL::Widgets::Rect empty{-32768,-32768,0,0};
-            widgets->setWidgetRect(owner,refresh,&empty);
-        } else if(saved.captured) {
-            if(saved.hasRect) {
-                D2RL::Widgets::Rect current{};
-                if(widgets->getWidgetRect(owner,refresh,&current)==D2RL::Widgets::Result::Success&&(current.width<=0||current.height<=0)) {
-                    auto restored=saved.rect;
-                    // A newly configured vendor may already have moved the
-                    // refresh slot (e.g. to make room for its repair control).
-                    if(current.x!=-32768&&current.y!=-32768){restored.x=current.x;restored.y=current.y;}
-                    widgets->setWidgetRect(owner,refresh,&restored);
-                }
-            }
-            if(!gameActive.load()||!npc||*At<unsigned*>(0x2a486a4)!=2) {
-                widgets->setWidgetVisible(owner,refresh,saved.state.visible);
-                widgets->setWidgetEnabled(owner,refresh,saved.state.enabled);
-            }
-            saved={};
-        }
-    }
     if(widgets->findWidget(owner,panel,"tabs",&tabs)!=D2RL::Widgets::Result::Success)return;
     handles.Keep(tabs);
-    if(!own&&!captionsApplied)return;
     std::array<D2RL::Widgets::WidgetHandle,4> labels{};
     for(unsigned i=0;i<labels.size();++i) {
         char name[16]{};std::snprintf(name,sizeof(name),"Text%u",i);
@@ -263,16 +235,10 @@ void __cdecl ApplyCaptions(const D2RL::PluginContext*,void*) noexcept {
             owner->LogWarn("Town Vendor: native shop tab label was not found; custom captions were not applied.");return;
         }
         handles.Keep(labels[i]);
-        if(own&&!captionsApplied) {
-            std::array<char,4096> text{};
-            if(widgets->getText(owner,labels[i],text.data(),static_cast<unsigned>(text.size()),nullptr)!=D2RL::Widgets::Result::Success)return;
-            originalCaptions[i]=text.data();
-        }
     }
     std::array<std::string,4> captions{};
-    if(own)for(unsigned i=0;i<stockSettings.categories.size();++i)
+    for(unsigned i=0;i<stockSettings.categories.size();++i)
         captions[CategoryPage(i,static_cast<unsigned>(stockSettings.categories.size()))]=stockSettings.categories[i];
-    else captions=originalCaptions;
     for(unsigned i=0;i<labels.size();++i)widgets->setText(owner,labels[i],captions[i].c_str());
     captionsApplied=own;
 }
@@ -325,7 +291,10 @@ const char* Text(std::string_view key) noexcept {
 
 }
 #include "scrap_runtime.h"
+#include "shop_sales.h"
 #include "market_runtime.h"
+#include "transmog_menu.h"
+#include "stock_switch.h"
 namespace TownVendor {
 
 void __cdecl BuildQueued(const D2RL::PluginContext*,void*) noexcept {
@@ -356,6 +325,7 @@ void __cdecl BuildQueued(const D2RL::PluginContext*,void*) noexcept {
         if(ScrapRuntime::ready.load())if(const auto* scrap=Text("MadMikeVendorScrap"))addEntry(menu,scrap,0,1,ScrapRuntime::Open,1);
     }
     if(Enabled(bank)&&MarketRuntime::ready.load())if(const auto* market=Text("MadMikeMarket"))addEntry(menu,market,0,1,MarketRuntime::Open,1);
+    TransmogMenu::Add(menu,bank,activeId);
     addEntry(menu,cancel,0,1,cancelAction,1);
     *At<unsigned*>(0x2a486a4)=1;
 }
@@ -367,6 +337,7 @@ void __fastcall BuildMenu(unsigned char bank) noexcept {
         if(const auto next=originalBuild.load())next(bank);
         return;
     }
+    StockSwitch::pending=false; // Reopening a conversation permits retry after a refused request.
     if(menuPending.exchange(true))return;
     pendingNpc.store(*At<unsigned*>(0x2a4875c));
     pendingGeneration.store(generation.load());
@@ -406,12 +377,12 @@ void __fastcall FillStock(void* game,void* player,void* npc) noexcept {
     std::memcpy(static_cast<unsigned char*>(record)+0x38,&ticks,sizeof(ticks));
     unsigned created=0;
     unsigned requested=0;
-    const auto& entries=stockSettings.entries;
+    const auto& entries=stockSettings.Stock(activeProfile.load());
     GeneratedStock stock;stock.game=game;stock.npc=npc;stock.npcId=npcHead.id;stock.bank=bank;
     stock.generation=generation.load();
     for(unsigned i=0;i<entries.size();++i) {
         const auto& entry=entries[i];
-        const StockPageScope placement(stockClasses[bank][i].load(),static_cast<unsigned char>(CategoryPage(entry.category,static_cast<unsigned>(stockSettings.categories.size()))));
+        const StockPageScope placement(StockClass(bank,i),static_cast<unsigned char>(CategoryPage(entry.category,static_cast<unsigned>(stockSettings.categories.size()))));
         // The native permanent-stock caller supplies these same arguments.
         // Low player/item levels keep the existing token code unchanged in every difficulty.
         for(unsigned n=0;n<entry.quantity;++n) {++requested;
@@ -423,6 +394,7 @@ void __fastcall FillStock(void* game,void* player,void* npc) noexcept {
         }
     }
     {std::lock_guard lock(generatedStockMutex);generatedStock[MerchantTown(npcHead.classId)]=stock;}
+    generatedProfile[MerchantTown(npcHead.classId)]=activeProfile.load();
     if(created!=requested)owner->LogWarn("Town Vendor: configured stock did not all fit in its categories or could not be generated; check item codes and quantities.");
 
 }
@@ -447,21 +419,21 @@ void __cdecl TablesLoaded(const D2RL::PluginContext* context,const D2RL::Lifecyc
         }
         if(!identities)continue;
         bool items=true;
-        std::array<unsigned,MaxStockEntries> classes{};
-        {
-         const auto& entries=stockSettings.entries;
+        std::array<std::array<unsigned,MaxStockEntries>,2> classes{};
+        for(unsigned profile=0;profile<2;++profile){
+         const auto& entries=stockSettings.Stock(profile);
          for(unsigned i=0;i<entries.size();++i) {
             D2RL::DataTables::RowView item{};
             item.structSize=D2RL::DataTables::RowViewSize;
             if(dataTables->findRowByCode(context,selected,D2RL::DataTables::TableId::Items,entries[i].code,&item)!=D2RL::DataTables::Result::Success
                 ||!item.row||item.rowSize!=0x1c0||item.revision!=event->revision)items=false;
-            else classes[i]=item.rowIndex;
+            else classes[profile][i]=item.rowIndex;
          }
         }
         if(items) {
-            {
-                const auto& entries=stockSettings.entries;
-                for(unsigned i=0;i<entries.size();++i)stockClasses[bank][i].store(classes[i]);
+            for(unsigned profile=0;profile<2;++profile){
+                const auto& entries=stockSettings.Stock(profile);auto& destination=profile?alternateStockClasses:stockClasses;
+                for(unsigned i=0;i<entries.size();++i)destination[bank][i].store(classes[profile][i]);
             }
             bankReady[bank].store(true,std::memory_order_release);++count;
         }
@@ -476,7 +448,7 @@ void __cdecl Gameplay(const D2RL::PluginContext*,const D2RL::Lifecycle::Gameplay
     if(event->kind==D2RL::Lifecycle::GameplayEventKind::GameJoined||event->kind==D2RL::Lifecycle::GameplayEventKind::GameLeft) {
         authoritativeGeneration.store(0);authoritativeGame.store(nullptr);
         generation.fetch_add(1);
-        ResetGeneratedStock();
+        ResetGeneratedStock();StockSwitch::Reset();
         menuPending.store(false);
         gameActive.store(event->kind==D2RL::Lifecycle::GameplayEventKind::GameJoined);
         ScrapRuntime::Reset();
@@ -521,6 +493,16 @@ bool Install(const D2RL::PluginContext* context,const D2RL::MutationService* ser
     if(service->stageInlineHook(context,transaction,&serviceRequest,&serviceHook)!=Result::Success
         ||service->stageInlineHook(context,transaction,&menuRequest,&menuHook)!=Result::Success
         ||service->stageInlineHook(context,transaction,&descriptorRequest,&descriptorHook)!=Result::Success)return fail();
+    OperationHandle sessionHook{};
+    if(!stockSettings.alternateEntries.empty()){
+        const InlineHookRequest request{.structSize=InlineHookRequestSize,.rva=0x502f60,.expected=Native::SessionEntry.data(),.expectedSize=static_cast<unsigned>(Native::SessionEntry.size()),.target=reinterpret_cast<void*>(StockSwitch::Session)};
+        if(service->stageInlineHook(context,transaction,&request,&sessionHook)!=Result::Success)return fail();
+    }
+    OperationHandle priceHook{};
+    if(!stockSettings.alternateEntries.empty()&&stockSettings.alternateGoldPrice>0){
+        const InlineHookRequest request{.structSize=InlineHookRequestSize,.rva=0x36f0c0,.expected=Native::PriceEntry.data(),.expectedSize=static_cast<unsigned>(Native::PriceEntry.size()),.target=reinterpret_cast<void*>(StockSwitch::Price)};
+        if(service->stageInlineHook(context,transaction,&request,&priceHook)!=Result::Success)return fail();
+    }
     OperationHandle gridHook{},clientPlaceHook{},cellItemHook{},cursorHandHook{};
     if(ScrapRuntime::ready.load()||MarketRuntime::ready.load()) {
         const InlineHookRequest clientRequest{.structSize=InlineHookRequestSize,.rva=Native::ClientPlaceRva,
@@ -528,11 +510,12 @@ bool Install(const D2RL::PluginContext* context,const D2RL::MutationService* ser
             .target=reinterpret_cast<void*>(ScrapRuntime::ClientPlace)};
         if(service->stageInlineHook(context,transaction,&clientRequest,&clientPlaceHook)!=Result::Success)return fail();
     }
-    if(ScrapRuntime::ready.load()) {
+    if(ScrapRuntime::ready.load()||ShopSales::ready.load()) {
         if(!service->stageBytePatch||!ScrapRuntime::nextPut||!ScrapRuntime::nextTake||!ScrapRuntime::nextActivate)return fail();
         const std::array<std::pair<std::uintptr_t,ScrapRuntime::CursorGridFn>,2> routes{{
             {Native::GridVtableRva+26*8,ScrapRuntime::Take},{Native::GridVtableRva+28*8,ScrapRuntime::Put}}};
         for(unsigned i=0;i<routes.size();++i) {
+            if(i==0&&!ScrapRuntime::ready.load())continue;
             const auto before=i==0?ScrapRuntime::nextTake:ScrapRuntime::nextPut;const auto after=routes[i].second;
             const BytePatchRequest request{.structSize=BytePatchRequestSize,.rva=routes[i].first,
                 .expected=&before,.expectedSize=sizeof(before),.bytes=&after,.size=sizeof(after)};
@@ -543,6 +526,8 @@ bool Install(const D2RL::PluginContext* context,const D2RL::MutationService* ser
             .expected=&activateBefore,.expectedSize=sizeof(activateBefore),.bytes=&activateAfter,.size=sizeof(activateAfter)};
         OperationHandle activateOperation{};
         if(service->stageBytePatch(context,transaction,&activateRequest,&activateOperation)!=Result::Success)return fail();
+    }
+    if(ScrapRuntime::ready.load()) {
         const InlineHookRequest gridRequest{.structSize=InlineHookRequestSize,.rva=Native::GridBindRva,
             .expected=Native::GridBindEntry.data(),.expectedSize=static_cast<unsigned>(Native::GridBindEntry.size()),.target=reinterpret_cast<void*>(ScrapRuntime::BindPlayer)};
         if(service->stageInlineHook(context,transaction,&gridRequest,&gridHook)!=Result::Success)return fail();
@@ -602,6 +587,8 @@ bool Install(const D2RL::PluginContext* context,const D2RL::MutationService* ser
     originalService.store(reinterpret_cast<ServiceFn>(a));
     originalBuild.store(reinterpret_cast<BuildFn>(b));
     originalDescriptors.store(reinterpret_cast<DescriptorFn>(c));
+    if(sessionHook){void* session{};if(service->getInlineHookOriginal(context,transaction,sessionHook,&session)!=Result::Success||!session)return fail();originalSession=reinterpret_cast<SessionFn>(session);}
+    if(priceHook){void* price{};if(service->getInlineHookOriginal(context,transaction,priceHook,&price)!=Result::Success||!price)return fail();StockSwitch::originalPrice=reinterpret_cast<StockSwitch::PriceFn>(price);}
     if(clientPlaceHook){void* place{};if(service->getInlineHookOriginal(context,transaction,clientPlaceHook,&place)!=Result::Success||!place)return fail();ScrapRuntime::nextClientPlace.store(reinterpret_cast<ScrapRuntime::ClientPlaceFn>(place));}
     if(gridHook) {
         void* bind{};if(service->getInlineHookOriginal(context,transaction,gridHook,&bind)!=Result::Success||!bind)return fail();
@@ -685,6 +672,14 @@ D2RL_PLUGIN_EXPORT auto D2RLoaderLoadPlugin(const D2RL::PluginContext* context) 
             std::snprintf(message,sizeof(message),"Town Vendor refused an unvalidated native contract at RVA 0x%llX; no hooks were installed.",static_cast<unsigned long long>(guard.rva));
             context->LogError(message);return false;
         }
+        if(!stockSettings.alternateEntries.empty()){
+            for(const auto& guard:Native::StockSwitchGuards)if(!context->CheckExpectedBytes(guard.rva,guard.bytes.data(),static_cast<unsigned>(guard.bytes.size()))){context->LogError("Curator refused an unvalidated stock switch contract; no hooks installed.");return false;}
+            clearStock=At<ClearStockFn>(0x502f00);sendShopCommand=At<SendShopFn>(0xec730);
+            for(auto& profile:generatedProfile)profile=2;
+        }
+        if(!stockSettings.alternateEntries.empty()&&stockSettings.alternateGoldPrice>0)
+            for(const auto& guard:Native::AlternatePriceGuards)if(!context->CheckExpectedBytes(guard.rva,guard.bytes.data(),static_cast<unsigned>(guard.bytes.size()))){context->LogError("Curator refused an unvalidated alternate-stock price contract; no hooks installed.");return false;}
+        if(stockSettings.hasShop&&!StockSwitch::Initialize(context)){context->LogError("Curator stock-switch panel services are unavailable.");return false;}
         originalFill=At<FillFn>(0x53c9f0);generateItem=At<GenerateFn>(0x540ea0);originalStorePage=At<StorePageFn>(0x372c10);
         originalClass=At<ClassFn>(0x349860);originalFreeGrid=At<FreeGridFn>(0x3865b0);
         originalPurchaseAllowed=At<PurchaseAllowedFn>(0x374370);
@@ -696,8 +691,11 @@ D2RL_PLUGIN_EXPORT auto D2RLoaderLoadPlugin(const D2RL::PluginContext* context) 
         menuPosition=At<PositionFn>(0x114e20);createMenu=At<CreateMenuFn>(0x1e90e0);addEntry=At<AddEntryFn>(0x1e9030);
         bool scrapContract=true;
         for(const auto& guard:Native::ScrapGuards)if(!context->CheckExpectedBytes(guard.rva,guard.bytes.data(),static_cast<unsigned>(guard.bytes.size())))scrapContract=false;
-        if(!mutations->stageBytePatch||!ScrapRuntime::PrepareCursorRoutes(core))scrapContract=false;
+        const bool inputRoutes=mutations->stageBytePatch&&ScrapRuntime::PrepareCursorRoutes(core);
+        if(!inputRoutes)scrapContract=false;
         ScrapRuntime::nativeLayoutReady.store(scrapContract);
+        if(stockSettings.hasShop)for(const auto& guard:Native::ShopGuards)if(!context->CheckExpectedBytes(guard.rva,guard.bytes.data(),static_cast<unsigned>(guard.bytes.size()))){context->LogError("Curator refused an unvalidated vendor grid binding; no hooks installed.");return false;}
+        if(stockSettings.hasShop&&!ShopSales::Initialize(context,inputRoutes)){context->LogError("Curator Trade requires validated inventory input routes to prevent selling; no hooks installed.");return false;}
         bool cursorContract=true;
         for(const auto& guard:Native::CursorGuards)if(!context->CheckExpectedBytes(guard.rva,guard.bytes.data(),static_cast<unsigned>(guard.bytes.size())))cursorContract=false;
         ScrapRuntime::Cursor::available.store(cursorContract);
@@ -733,6 +731,7 @@ D2RL_PLUGIN_EXPORT auto D2RLoaderLoadPlugin(const D2RL::PluginContext* context) 
 D2RL_PLUGIN_EXPORT void D2RLoaderUnloadPlugin(const D2RL::PluginContext*) noexcept {
     TownVendor::installed.store(false,std::memory_order_release);
     TownVendor::menuPending.store(false);
+    TownVendor::ShopSales::ready.store(false);
     TownVendor::ScrapRuntime::ready.store(false);
     TownVendor::ScrapRuntime::nativeLayoutReady.store(false);
     TownVendor::ScrapRuntime::Reset();

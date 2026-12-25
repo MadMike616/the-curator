@@ -11,7 +11,7 @@ struct Profile {
         for(const auto& [id,b]:other.stats){auto& to=stats[id];to.best+=b.best;to.variable=to.variable||b.variable;}
     }
 };
-struct Base {bool inherent{};unsigned gemType{};std::vector<Profile> superior;std::set<unsigned> superiorStats;};
+struct Base {bool inherent{},basicShop{};unsigned gemType{};std::vector<Profile> superior;std::set<unsigned> superiorStats;};
 struct Definitions {
     std::set<unsigned> sunderStats,sunderUnique;std::set<std::uint32_t> charms;
     std::vector<Profile> unique,set,prefix,suffix,runeword;
@@ -19,6 +19,11 @@ struct Definitions {
     std::map<std::uint32_t,std::array<Profile,3>> gems;
     std::map<unsigned,std::vector<std::uint32_t>> runes;
     unsigned suffixCount{};
+    bool BasicShop(const Market::Entry& entry) const {
+        const auto base=bases.find(entry.code);
+        return entry.kind=="base"&&entry.quality==2&&!entry.ethereal&&!entry.sockets&&entry.record<0
+            &&entry.prefixes.empty()&&entry.suffixes.empty()&&base!=bases.end()&&base->second.basicShop&&!base->second.inherent;
+    }
     bool Sunder(const D2RL::Items::ItemInfo& item,std::span<const D2RL::Items::ItemStatValue> values={}) const {
         if(!charms.contains(item.code))return false;
         if(item.quality==D2RL::Items::Quality::Unique&&item.qualityRecordId>=0&&sunderUnique.contains(static_cast<unsigned>(item.qualityRecordId)))return true;
@@ -86,7 +91,7 @@ inline Definitions Read(const std::filesystem::path& package,const Scrap::Defini
             const auto best=name=="item_req_percent"?low:high;auto& b=p.stats[id];b.best+=static_cast<std::int64_t>(best)*(1ll<<shift);b.variable=b.variable||variable;};
         for(unsigned j=1;j<=7;++j){const auto i=std::to_string(j),func=Field(found->second,"func"+i);if(func.empty()||func=="0")continue;
             if(func=="7"){stat("item_mindamage_percent",low>0);stat("item_maxdamage_percent",low>0);}
-            else {const auto name=Field(found->second,"stat"+i);const bool direct=func=="1"||func=="2"||func=="3"||func=="4";
+            else {const auto name=Field(found->second,"stat"+i);const bool direct=func=="1"||func=="2"||func=="3"||func=="4"||(func=="13"&&code=="dur%"&&name=="item_maxdurability_percent");
                 if(!name.empty())stat(name,direct);else if(variable)p.complete=false;}
         }if(variable&&!mapped)p.complete=false;return p;
     };
@@ -111,10 +116,18 @@ inline Definitions Read(const std::filesystem::path& package,const Scrap::Defini
         const auto& item=items.at(code);if(item.types.contains("char"))result.charms.insert(code);
         Base b;b.inherent=!Field(row,"auto prefix").empty()&&Field(row,"auto prefix")!="0";
         for(const auto& type:item.types)if(types.contains(type)&&!Field(types.at(type),"StaffMods").empty()&&Field(types.at(type),"StaffMods")!="0")b.inherent=true;
+        int baseLevel{};
+        b.basicShop=std::string_view(file)!="misc.txt"&&Field(row,"normcode")==Field(row,"code")
+            &&Number(Field(row,"level"),baseLevel)&&baseLevel>0&&baseLevel<=20;
+        bool vendor=false;
+        for(const auto* name:{"Charsi","Gheed","Akara","Fara","Lysander","Drognan","Elzix"})for(const auto* suffix:{"Min","Max"}){
+            int count{};if(Number(Field(row,std::string(name)+suffix),count)&&count>0)vendor=true;
+        }
+        b.basicShop=b.basicShop&&vendor;
         int apply=0;if(!Field(row,"gemapplytype").empty()&&!Number(Field(row,"gemapplytype"),apply))apply=3;b.gemType=static_cast<unsigned>(apply);
         const std::string category=item.types.contains("shld")?"shield":item.types.contains("boot")?"boots":item.types.contains("glov")?"gloves":item.types.contains("belt")?"belt":item.types.contains("armo")?"armor":"weapon";
         if(std::string_view(file)!="misc.txt")for(const auto& q:qualities)if(Field(q,category)=="1"){auto p=read(q,"mod",2,"code","min","max");
-            for(const auto& [id,bound]:p.stats){(void)bound;b.superiorStats.insert(id);}b.superior.push_back(std::move(p));}
+            for(const auto& [id,bound]:p.stats){(void)bound;b.superiorStats.insert(id);}b.superiorStats.insert(p.unknown.begin(),p.unknown.end());b.superior.push_back(std::move(p));}
         result.bases[code]=std::move(b);
     }return result;
 }

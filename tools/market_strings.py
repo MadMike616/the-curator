@@ -54,6 +54,11 @@ DATA={
 }
 DATA['Unidentified']='Unidentified item|未辨識物品|Nicht identifizierter Gegenstand|Objeto sin identificar|Objet non identifié|Oggetto non identificato|미확인 아이템|Niezidentyfikowany przedmiot|Objeto sin identificar|未鑑定アイテム|Item não identificado|Неопознанный предмет|未辨识物品'
 DATA['SaleNotification']='[Market] Sold: {item}. Collect payment in My Listings.|[市場] 已售出：{item}。請至「我的刊登」領取付款。|[Markt] Verkauft: {item}. Zahlung unter Meine Angebote abholen.|[Mercado] Vendido: {item}. Cobra en Mis anuncios.|[Marché] Vendu : {item}. Récupérez le paiement dans Mes annonces.|[Mercato] Venduto: {item}. Riscuoti in Le mie offerte.|[시장] 판매 완료: {item}. 내 판매 목록에서 대금을 수령하세요.|[Rynek] Sprzedano: {item}. Odbierz zapłatę w Moich ofertach.|[Mercado] Vendido: {item}. Cobra en Mis anuncios.|[マーケット] 売却済み：{item}。自分の出品から代金を受け取ってください。|[Mercado] Vendido: {item}. Receba o pagamento em Meus anúncios.|[Рынок] Продано: {item}. Получите оплату в разделе Мои объявления.|[市场] 已售出：{item}。请至「我的挂单」领取付款。'
+DATA['RandomJewels']='Random Jewels|隨機珠寶|Zufällige Juwelen|Joyas aleatorias|Joyaux aléatoires|Gioielli casuali|무작위 주얼|Losowe klejnoty|Joyas aleatorias|ランダムジュエル|Joias aleatórias|Случайные самоцветы|随机珠宝'
+from market_extra_strings import EXTRA
+assert not DATA.keys() & EXTRA.keys()
+DATA.update(EXTRA)
+
 def rows(first_id=65010):
     result=[]
     for i,(suffix,text) in enumerate(DATA.items()):

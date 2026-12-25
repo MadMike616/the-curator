@@ -24,12 +24,15 @@ configure_file(cmake/version_info.h.in "${assets}/version_info.h" @ONLY)
 file(GLOB generator_inputs CONFIGURE_DEPENDS "tools/build_*" "resources/*" "presets/*.curator")
 add_custom_command(OUTPUT "${assets}/generated.stamp"
   COMMAND "${POWERSHELL_EXECUTABLE}" -NoProfile -ExecutionPolicy Bypass -File "${CMAKE_CURRENT_SOURCE_DIR}/tools/build_scrap_background.ps1" -ResourceDirectory "${CMAKE_CURRENT_SOURCE_DIR}/resources" -OutputDirectory "${assets}"
+  COMMAND "${POWERSHELL_EXECUTABLE}" -NoProfile -ExecutionPolicy Bypass -File "${CMAKE_CURRENT_SOURCE_DIR}/tools/build_question_button_sprites.ps1" -SourcePath "${CMAKE_CURRENT_SOURCE_DIR}/resources/question-button-source.png" -OutputDirectory "${assets}"
   COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/build_cursor.py" "${assets}"
   COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/build_panels.py" "${assets}"
   COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/build_market_panel.py" "${assets}"
   COMMAND "${CMAKE_COMMAND}" -E touch "${assets}/generated.stamp"
   DEPENDS ${generator_inputs} VERBATIM)
 add_custom_target(vendor_assets DEPENDS "${assets}/generated.stamp")
+set_source_files_properties(src/plugin.rc PROPERTIES OBJECT_DEPENDS
+  "${assets}/generated.stamp;${CMAKE_CURRENT_SOURCE_DIR}/presets/base.curator;${CMAKE_CURRENT_SOURCE_DIR}/config/madmike-town-vendor.toml;${generator_inputs}")
 function(vendor_settings target)
   add_dependencies(${target} vendor_assets)
   target_compile_features(${target} PRIVATE cxx_std_20)

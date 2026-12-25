@@ -1,7 +1,8 @@
 #pragma once
-std::string bundleNativeTitle;bool bundleRanges{};
+std::string bundleNativeTitle;bool bundleRanges{};unsigned bundlePreviewCalls{};
 bool BundleRanges() noexcept{return bundleRanges;}
 Items::Result __cdecl BundlePreview(const PluginContext*,const Items::ItemPreviewSpec*,char* out,unsigned capacity,unsigned*) noexcept {
+    ++bundlePreviewCalls;
     const auto text=bundleNativeTitle.empty()?std::string{}:"Item description\n"+TownVendor::MarketDisplay::Tag('0')+bundleNativeTitle;
     if(capacity<=text.size())return Items::Result::BufferTooSmall;std::memcpy(out,text.c_str(),text.size()+1);return Items::Result::Success;
 }
@@ -31,6 +32,17 @@ inline void BundleRenderCases() {
     Check(!visibleFlags[nameHandles.at("edge0_sold")]&&visibleFlags[nameHandles.at("edge0_expired")],"expired My Listings row replaces green with the red border");
     R::view.rows[0].status="active";R::Render(owner,nullptr);Check(!visibleFlags[nameHandles.at("edge0_sold")]&&!visibleFlags[nameHandles.at("edge0_expired")],"waiting listings clear both status borders");
     R::view.rows[0].status="sold";R::mode=R::view.mode=R::Mode::Buy;R::Render(owner,nullptr);Check(!visibleFlags[nameHandles.at("edge0_sold")],"a recycled Buy row cannot retain a My Listings border");
+    auto& jewels=R::view.rows[0];jewels.randomJewels=true;jewels.name="Random Jewels";jewels.bundleCount=30;PackItemCode("jew",jewels.item.code);jewels.item.quality=Items::Quality::Rare;
+    bundleNativeTitle="First Jewel of Misleading Stats";const auto beforeJewels=bundlePreviewCalls;
+    for(bool ranges:{false,true,false}){bundleRanges=ranges;R::Render(owner,nullptr);
+        Check(inputText[nameHandles.at("row0")]==MarketDisplay::Tag('0')+"Random Jewels","random jewel tooltip contains only its pack label, including with Ctrl held");
+        Check(inputText[nameHandles.at("name0")]=="30 \xc3\x97 Random Jewels"&&inputText[90]=="30 \xc3\x97 Random Jewels","random jewel row and selected title keep the pack name and quantity");
+        Check(bundlePreviewCalls==beforeJewels,"random jewel packs never request a member's native tooltip even when preview data is present");
+    }
+    auto& activity=R::view.rows[0];activity.randomJewels=false;activity.name="Requested Base";activity.tooltip="Requested Base\nNormal / 4 sockets\nSupply exact items";activity.bundleCount=1;
+    for(auto tab:{R::Mode::History,R::Mode::Watch}){R::mode=R::view.mode=tab;R::Render(owner,nullptr);
+        Check(inputText[nameHandles.at("row0")]==MarketDisplay::Tag('0')+activity.tooltip&&R::view.rows[0].name=="Requested Base","activity tabs retain their own labels and explanatory tooltips");
+        Check(bundlePreviewCalls==beforeJewels&&!visibleFlags[nameHandles.at("edge0_sold")]&&!visibleFlags[nameHandles.at("edge0_expired")],"activity rows never render a fabricated item preview or My Listings status border");}
     R::view.rows.clear();R::mode=R::view.mode=R::Mode::Own;R::Render(owner,nullptr);Check(!visibleFlags[nameHandles.at("edge0_sold")]&&!visibleFlags[nameHandles.at("edge0_expired")],"empty recycled rows clear sale status borders");
     widgets=oldWidgets;R::items=oldItems;R::panels=oldPanels;R::view=oldView;R::mode=oldMode;R::ready=oldReady;R::opened=oldOpened;R::hasSelection=oldHasSelection;R::selected=oldSelected;R::rangeHeld=oldRanges;R::categories=oldCategories;stringId=oldStringId;stringText=oldStringText;
 }
@@ -46,5 +58,8 @@ inline void LoadingViewCases() {
     Check(R::view.rows.empty()&&R::view.mode==R::Mode::Buy&&R::view.status=="Loading"&&R::pageNumber==0,"opening Market clears stale cached rows synchronously before offers are generated");
     for(unsigned i=0;i<8;++i)for(const auto* status:{"sold","expired"})Check(!visibleFlags.at(nameHandles.at("edge"+std::to_string(i)+"_"+status)),"every sale-status overlay is hidden during the first loading frame");
     for(unsigned i=0;i<8;++i)for(const auto* color:{"","_magic","_rare","_set","_unique","_crafted","_gray","_red"})Check(!visibleFlags.at(nameHandles.at("name"+std::to_string(i)+color)),"first loading frame contains no stale colored listing text");
+    const auto oldThreads=threads;ThreadService scheduler{};scheduler.runOnUiThread=ScheduleUi;threads=&scheduler;
+    R::view.rows.emplace_back();R::view.rows.back().id=123;R::Job failedJob;failedJob.game=generation.load();failedJob.session=R::epoch.load();failedJob.mode=R::Mode::Buy;
+    R::PublishFailure(failedJob,"MissingPayment","2 Ist");Check(R::view.rows.size()==1&&R::view.rows[0].id==123&&R::view.failed&&R::view.detail=="2 Ist","action failure preserves visible offers and full specific error details");threads=oldThreads;
     widgets=oldWidgets;R::panels=oldPanels;R::view=oldView;R::mode=oldMode;R::ready=oldReady;R::opened=oldOpened;R::hasSelection=oldSelection;R::pageNumber=oldPage;R::rangeHeld=oldRanges;stringId=oldStringId;stringText=oldStringText;
 }
