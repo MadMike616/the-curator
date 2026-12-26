@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.1 — 2026-12-26
+
+- Correct damage headers with a roll range on only the minimum or maximum endpoint, such as a fixed minimum followed by a variable maximum. Without Ctrl, use the native exact-value preview; Ctrl continues to show roll ranges. Keep ordinary minimum-to-maximum damage and modifier text intact.
+- Preserve existing item identities, stock, prices, settings, Market records and native interception sites.
+
 ## 1.2.0 — 2026-12-25
 
 - Add Saved Searches with per-character persistence and chat alerts for newly available matching offers. Existing stock establishes a baseline; accepted alerts survive restarts.

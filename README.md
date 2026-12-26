@@ -35,7 +35,7 @@ Select extended saves through D2RLoader after backing up existing saves. The Cur
 
 Market is a local simulation. It does not connect players, real trading sites or an online economy. Price estimates are configurable examples, not live quotes or promises that an item will sell. Preserve Market state together with the mod's character saves when backing up or moving an installation.
 
-## Upgrading to 1.2.0
+## Upgrading to 1.2.1
 
 Close the game and D2RLoader, back up the mod's matching character saves and Curator Market state, then extract the runtime ZIP over the existing installation. Existing `.curator` recipes, settings and Market files are preserved. Generated-offer policies and activity/cleanup records update during normal play; active player listings, uncollected payments and unresolved transactions remain protected. Keep matching pre-upgrade save/state backups if you may downgrade. Creator remains optional.
 

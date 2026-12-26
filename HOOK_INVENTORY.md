@@ -6,14 +6,16 @@
 |---|---|
 | Plugin name | Custom Town Merchant/Salvager (The Curator) |
 | Plugin ID | madmike-town-vendor |
-| Release version | 1.2.0 |
-| Inventory updated | 2026-12-25 |
-| Source revision | v1.2.0; exact release commit in release-manifest.json |
+| Release version | 1.2.1 |
+| Inventory updated | 2026-12-26 |
+| Source revision | v1.2.1; exact release commit in release-manifest.json |
 | D2R build(s) audited | 3.4.95032 / D2RLoader 1.4.1 host |
 | D2RLoader SDK / Plugin ABI | 0.5.0 / 5 |
 | Audit status | Partial |
 
 ## Scope and method
+
+The 1.2.1 change extends the existing value-only damage-header correction to a single ranged endpoint. It uses the same SDK neutral-preview calculation and immutable cache; Ctrl still selects native roll ranges. Native interception sites, helper addresses, offsets and byte witnesses are unchanged. Regression coverage includes actual Buy-row Ctrl press/release rendering. No item or ledger edits are introduced.
 
 Reviewed the maintained native source, atomic MutationService plan, vtable replacements, relays, native-profile witnesses and scoped Win32 input bridge. The table lists discrete native/OS interception sites; ordinary SDK lifecycle, game/UI queues, resource/panel/widget services and frame callbacks are not additional hook sites. Sites and witnesses are unchanged from the final 1.2.0 testing build. The optional stock-session and fixed Alternate-price routes are H-25/H-26; H-24 remains the purchase predicate.
 

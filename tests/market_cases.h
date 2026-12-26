@@ -231,7 +231,6 @@ inline void Run(const std::filesystem::path& package) {
     auto displays=TownVendor::MarketDisplay::Read(package);std::uint32_t tome{},key{};TownVendor::PackItemCode("tbk",tome);TownVendor::PackItemCode("key",key);
     SearchCases(package,displays);
     TraitCases(package);
-    DamageCases();
     Check(TownVendor::MarketDisplay::NameColor(TownVendor::MarketDisplay::Tag('8')+"Tir Rune"+TownVendor::MarketDisplay::Tag('0'))=='8',"rune name color follows visible orange text rather than a trailing white reset");
     Check(TownVendor::MarketDisplay::NameColor(TownVendor::MarketDisplay::Tag('0')+"  "+TownVendor::MarketDisplay::Tag('4')+"Stealth"+TownVendor::MarketDisplay::Tag('0')+" (99)")=='4',"runeword name color is preserved across leading whitespace and trailing level/reset colors");
 

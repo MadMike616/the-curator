@@ -192,6 +192,7 @@ int main(int argc,char** argv) {
     PortableMarketTests::Run();
     MarketTests::LoadingViewCases();
     MarketTests::BundleRenderCases();
+    MarketTests::DamageCases();
     MarketTests::LayeredCases();
     MarketTests::CommunityCases();
     MarketTests::HistoryCases();

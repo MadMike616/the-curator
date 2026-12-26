@@ -76,7 +76,9 @@ inline std::string NumericPrefix(std::string_view text) {
 }
 inline bool RangedDamageLine(std::string_view line) {
     const auto value=AnalyzeLine(line);
-    return value.leading=='0'&&value.count==4&&line.find(Tag('U')+"(")!=std::string_view::npos;
+    // Either endpoint can be fixed. One roll interval contributes two numbers,
+    // so fixed/ranged headers have three numbers and ranged/ranged have four.
+    return value.leading=='0'&&(value.count==3||value.count==4)&&line.find(Tag('U')+"(")!=std::string_view::npos;
 }
 inline bool HasRangedDamageHeader(std::string_view tooltip) {
     for(const auto& line:Lines(tooltip))if(RangedDamageLine(line))return true;return false;

@@ -71,3 +71,5 @@ native_doubles.exe --compaction-audit <mod-data-package> <active.curator> <ledge
 ```
 
 The compaction audit simulates removal under an explicit future runtime stock-absence assumption; it never authorizes or performs live cleanup. User-run testing remains required for unsupported mods/builds, all slot/weapon-set combinations and native interactions. The final testing build's comparison appearance was user-confirmed. Long background stability is not certified: an earlier engine entity-pool crash did not prove a plugin cause, and removing repeated unchanged-offer native construction is not claimed as a confirmed crash fix.
+
+Single-endpoint damage regressions reproduce a fixed minimum with ranged maximum and the opposite case, require a matching localized exact header, preserve blue modifier lines and already exact damage, and exercise the real Buy-row renderer through Ctrl off/on/off with exact-preview cache reuse. The user confirmed the affected weapon hover/Ctrl fix in the final testing build; the display correction never chooses a range boundary or changes the item roll.
